@@ -36,7 +36,7 @@
     "pptxgenjs": "4.0.1",
     "puppeteer-core": "25.18.1",
     "quickjs-emscripten-core": "0.32.0",
-    "sherpa-onnx-node": "2.0.1",
+    "sherpa-onnx-node": "2.0.3",
     "smol-toml": "1.9.1",
     "tailwindcss": "^4.3.3",
     "webm-muxer": "^5.1.4",
