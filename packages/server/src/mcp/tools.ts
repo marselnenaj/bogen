@@ -35,6 +35,7 @@ import { registerCanvasPlanTools } from './tools-canvas-plan.ts';
 import { registerLayoutTools } from './tools-layout.ts';
 import { registerLibraryTools } from './tools-library.ts';
 import { registerLiveTools } from './tools-live.ts';
+import { registerMacTools } from './tools-mac.ts';
 import { registerOmarchyTools } from './tools-omarchy.ts';
 import { registerProposalTools } from './tools-proposals.ts';
 import { registerRevisionTools } from './tools-revisions.ts';
@@ -86,7 +87,7 @@ export function registerAllTools(server: McpServer, app: BogenServer, session: S
     ['components', registerLibraryTools], ['layout', registerLayoutTools], ['layout', registerCanvasPlanTools], ['comments', registerLiveTools], ['checks', registerCheckTools],
     ['checks', registerComplianceTools], ['checks', registerCritiqueTools], ['prototype', registerPrototypeTools], ['checks', registerCustomCheckTools], ['proposals', registerProposalTools],
     ['proposals', registerRevisionTools], ['proposals', registerDesignBranchTools], ['web', registerWebTools], ['brand', registerBrandTools], ['brand', registerBrandEditionTools], ['brand', registerPresentationTools], ['components', registerTemplateTools],
-    ['omarchy', registerOmarchyTools], ['transfer', registerTransferTools], ['transfer', registerReplayTools], ['transfer', registerTomaccoTools], ['web', registerPublishTools], ['web', registerTranslationTools],
+    ['mac', registerMacTools], ['omarchy', registerOmarchyTools], ['transfer', registerTransferTools], ['transfer', registerReplayTools], ['transfer', registerTomaccoTools], ['web', registerPublishTools], ['web', registerTranslationTools],
     ['checks', registerDriftTools], ['components', registerKitTools], ['data', registerDataTools], ['proposals', registerRunTools], ['transfer', registerPdfTools], ['edit', registerDiagramTools], ['tokens', registerDesignMdTools],
   ];
   for (const [area, register] of areas) {

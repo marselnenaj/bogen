@@ -18,6 +18,7 @@ import { LeftPanel } from './panels/LeftPanel.tsx';
 import { ProposalBars } from './canvas/ProposalBars.tsx';
 import { AwayBanner, startFileTitle, useAwayNote } from './panels/FileBanners.tsx';
 import { LibraryBanner } from './panels/LibraryBanner.tsx';
+import { MacThemeBanner, MacThemeDialog } from './panels/MacTheme.tsx';
 import { ProjectKindBanner } from './panels/ProjectKind.tsx';
 import { rememberedTool } from './state/tool-preference.ts';
 import { OmarchyThemeBanner, OmarchyThemeDialog } from './panels/OmarchyTheme.tsx';
@@ -467,6 +468,7 @@ export function Editor({ fileId, layout = 'full', children }: { fileId: string; 
       <ConnectionBanner />
       <TeamUnsentBanner />
       <LibraryBanner />
+      <MacThemeBanner />
       <ProjectKindBanner />
       <OmarchyThemeBanner />
       <div className="workspace" style={style}>
@@ -495,6 +497,7 @@ export function Editor({ fileId, layout = 'full', children }: { fileId: string; 
       <PublishDialogs />
       <RestyleDialog />
       <OmarchyThemeDialog />
+      <MacThemeDialog />
       <SizesView />
       {checksOpen ? <Suspense fallback={null}><ChecksDialog /></Suspense> : null}
       {critiqueOpen ? <Suspense fallback={null}><CritiqueDialog /></Suspense> : null}

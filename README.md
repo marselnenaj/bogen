@@ -2,14 +2,15 @@
 
 **Give your agent a canvas.**
 
-<a href="https://github.com/marselnenaj/bogen/releases/latest"><img src="https://img.shields.io/badge/version-0.4.4-2b3df2" alt="Version 0.4.4"></a>
+<a href="https://github.com/marselnenaj/bogen/releases/latest"><img src="https://img.shields.io/badge/version-0.5.0-2b3df2" alt="Version 0.5.0"></a>
 
 Bogen is an open-source design tool where you and your coding agent edit the same canvas. Every layer is real
 HTML and CSS. Connect Claude Code, Codex or another MCP client, then work on a website, an app interface or an
 Omarchy theme together.
 
 It runs on your machine and uses your existing agent plan. Bogen adds no subscription or MCP usage quota;
-your agent provider's billing and limits still apply. **The first release is made for Omarchy desktop.**
+your agent provider's billing and limits still apply. **Made for Omarchy desktop**, and also a desktop app for macOS
+and Windows.
 
 [Website](https://bogen.dev) · [Quickstart](#quickstart) · [Documentation](docs/guide/README.md) ·
 [What's new](docs/guide/changelog.md)
@@ -17,6 +18,9 @@ your agent provider's billing and limits still apply. **The first release is mad
 <img src="assets/readme/editor.png" alt="Bogen's editor showing an editable brand system, with the colour palette selected and its layout and styles in the inspector." width="100%">
 
 ## Quickstart
+
+On a Mac or on Windows, download the app: [bogen.dev/mac](https://bogen.dev/mac), [bogen.dev/windows](https://bogen.dev/windows)
+(source in [bogen-desktop](https://github.com/marselnenaj/bogen-desktop)).
 
 On Omarchy, with **Node 22.18 or newer** and a Chromium-based browser installed:
 
@@ -234,15 +238,16 @@ listener and how to report a vulnerability privately.
 
 ## Status
 
-Bogen 0.1.0 is the first release. It is developed and tested on Arch Linux with Omarchy, on x86_64 and aarch64.
+Bogen is developed and tested on Arch Linux with Omarchy, on x86_64 and aarch64. The Mac and Windows apps build from
+the same engine and are tested on GitHub's Mac and Windows runners.
 
 <details>
 <summary>Known limits and untested integrations</summary>
 
-Bogen 0.1.0 is the first version. It is maintained by one person.
+Bogen is maintained by one person.
 
-- **Tested on Arch Linux with Omarchy only.** The server and editor need nothing from Omarchy and may run on other
-  Linux systems, but that has not been tried.
+- **Tested on Arch Linux with Omarchy, and as the Mac and Windows apps.** The server and editor need nothing from
+  Omarchy and may run on other Linux systems, but that has not been tried.
 - **Agents:** Claude Code and Codex are tested with real runs. The other clients follow their documented config
   formats and have not been tried with the apps.
 - **Themes:** the portrait background plugin for rotated monitors is experimental. Bogen does not create intro
@@ -252,7 +257,7 @@ Bogen 0.1.0 is the first version. It is maintained by one person.
   itself. Tried on an iPhone, not on an iPad or Android.
 - **Device sync** between two machines works over Tailscale; both sides editing while disconnected has been tested
   on one machine only.
-- **Not there:** team accounts and roles, a desktop app, a browser extension for Capture, `.fig` files.
+- **Not there:** team accounts and roles, a browser extension for Capture, `.fig` files.
 
 Each guide says where a feature works only in part, and the [feature matrix](docs/SPEC.md#feature-matrix) marks
 every item as done, partly there or open.

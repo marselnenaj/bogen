@@ -70,9 +70,9 @@ export * from './frame-presets.ts';
 export * from './layer-match.ts';
 export * from './layer-select.ts';
 export * from './project-kind.ts';
+export * from './platform-kinds.ts';
 
 export * from './recent-edits.ts';
-
 export * from './canvas-plan.ts';
 export * from './exact-export.ts';
 export * from './speech.ts';

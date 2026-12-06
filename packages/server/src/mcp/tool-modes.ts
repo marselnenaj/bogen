@@ -62,6 +62,7 @@ export const AREA_PURPOSE: Record<string, string> = {
   transfer: 'Import, export and capture: .bogen files, Figma, sites, replays, Tomacco',
   brand: 'Brands: rules, colours, fonts, voice, assets, books and checks',
   data: 'Data sources and layers bound to them',
+  mac: 'Mac themes: wallpapers for each display and appearance kits for apps',
   omarchy: 'Omarchy themes',
 };
 

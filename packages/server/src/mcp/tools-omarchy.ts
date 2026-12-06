@@ -2,12 +2,13 @@ import { z } from 'zod';
 import { currentBranchId } from '@bogen/core';
 import { DISPLAY_PRESETS } from '../omarchy-displays.ts';
 import {
-  addThemeDisplays, assertFileInstallable, assignDisplayArtwork, barFonts, createThemeFile, detectDisplays, displayChoices, displayRuntime, DISPLAY_RUNTIME_NOTE, exportTheme, installTheme, isThemeChoice, listThemes, onOmarchy, projectStatus,
+  addThemeDisplays, assertFileInstallable, assignDisplayArtwork, barFonts, createThemeFile, detectDisplays, displayChoices, displayRuntime, DISPLAY_RUNTIME_NOTE, exportTheme, installsHere, installTheme, isThemeChoice, listThemes, NOT_OMARCHY_HERE, onOmarchy, projectStatus,
   themeDisplays, themeEnv, themeMeta, wallpaperStates, writeThemeTo,
 } from '../omarchy-themes.ts';
 import { themeProjects } from '../theme-projects.ts';
 import { fileIdArg, type ToolContext, type ToolDefiner } from './kit.ts';
 import { OMARCHY_THEME_KIND, themeCreateGuard } from './tools-files.ts';
+import { refuseForeignThemeCreation } from '../kind-host.ts';
 
 /** What counts as a finished portrait composition, said to every agent that lists them. */
 const DONE_MEANS = 'artwork (a picture of exactly this ratio) or composed (layers someone made for this shape). The quiet placeholder and the palette arcs of older files are needs-design however they are recoloured; never report a theme\'s portrait as done while list says needs-design, mismatch, unverified or missing.';
@@ -25,7 +26,7 @@ export function registerOmarchyTools(define: ToolDefiner): void {
   define('omarchy_theme_list', { description: 'The Omarchy themes installed on this machine, stock and the person\'s own, with their mode, a few colours, how many backgrounds each has and which is in use. Use a name as from in omarchy_theme_create.', readOnly: true }, {}, (_args, ctx) => {
     onThisMachine(ctx);
     const env = themeEnv(ctx.app);
-    if (!onOmarchy(env)) return { themes: [], note: 'This machine has no Omarchy.' };
+    if (!onOmarchy(env)) return { themes: [], note: installsHere(env) ? 'This machine has no Omarchy.' : `This machine has no Omarchy. omarchy_theme_create without from still designs a theme, and omarchy_theme_export writes it. ${NOT_OMARCHY_HERE}` };
     return { themes: listThemes(env).map((t) => ({ name: t.name, title: t.title, source: t.source, mode: t.mode, swatches: t.swatches, backgrounds: t.backgrounds, current: t.current })) };
   });
 
@@ -51,7 +52,7 @@ export function registerOmarchyTools(define: ToolDefiner): void {
     onThisMachine(ctx);
     const out = await createThemeFile(ctx.app, themeEnv(ctx.app), {
       ...(file_id ? { fileId: file_id } : {}), ...(from ? { from } : {}), ...(name ? { name } : {}), target, ...(profile ? { profile } : {}),
-      newProject: new_project || copy, beforeCreate: themeCreateGuard(ctx, OMARCHY_THEME_KIND, new_project || copy), origin: `agent:${ctx.agent}`,
+      newProject: new_project || copy, beforeCreate: () => { refuseForeignThemeCreation(ctx.app, 'omarchy-theme'); themeCreateGuard(ctx, OMARCHY_THEME_KIND, new_project || copy)(); }, origin: `agent:${ctx.agent}`,
     });
     if (isThemeChoice(out)) return out;
     // The session works in this file from now on, reused or new: a following call without file_id goes here.
@@ -70,7 +71,7 @@ export function registerOmarchyTools(define: ToolDefiner): void {
       ...(out.left.length ? { note: `Not carried over from ${from}: ${out.left.join(', ')}. Omarchy writes per-app files from colors.toml; a file that names ${from}'s own colour scheme would not match a new palette.` } : {}),
       next: out.target === 'mobile'
         ? 'Look at the Phone boards with canvas_screenshot. Change the palette with tokens_set on --omarchy-* and the shell surfaces on --omarchy-shell-* (they become shell.toml), keep "Guide · safe areas" clear, then omarchy_theme_export to a .tar.gz: that is the phone package, installed on the phone with its install.sh. This machine does not install it. Alternatives later are design_branch_create branches in this file, not new files.'
-        : 'Look at the previews with canvas_screenshot, the portrait ones ("Preview · desktop · portrait …") too. Change colours with tokens_set on the --omarchy-* tokens and the shell surfaces on --omarchy-shell-* (they become shell.toml). Design the landscape background on Background 1 (the Wallpaper component) and, separately, a portrait composition on the "Portrait background · …" board (its own component), which holds a quiet placeholder until then: compose it from the theme\'s own identity (its backgrounds, logo, type and accent) for the tall shape, never the landscape picture cropped and never a generic pattern. Until it has layers of your own it is not done, and it is not exported or shown. Keep the subject and any text clear of the bar at the top and the lock field in the middle. For a picture, make it at the portrait ratio with your own image tool, asset_upload it and give it with omarchy_theme_displays assign_artwork. omarchy_theme_displays list says what each shape still needs. Then omarchy_theme_export, or omarchy_theme_install for this machine. Applying it is for the person, in the editor. Alternatives later are design_branch_create branches in this file, not new files.',
+        : 'Look at the previews with canvas_screenshot, the portrait ones ("Preview · desktop · portrait …") too. Change colours with tokens_set on the --omarchy-* tokens and the shell surfaces on --omarchy-shell-* (they become shell.toml). Design the landscape background on Background 1 (the Wallpaper component) and, separately, a portrait composition on the "Portrait background · …" board (its own component), which holds a quiet placeholder until then: compose it from the theme\'s own identity (its backgrounds, logo, type and accent) for the tall shape, never the landscape picture cropped and never a generic pattern. Until it has layers of your own it is not done, and it is not exported or shown. Keep the subject and any text clear of the bar at the top and the lock field in the middle. For a picture, make it at the portrait ratio with your own image tool, asset_upload it and give it with omarchy_theme_displays assign_artwork. omarchy_theme_displays list says what each shape still needs. Then omarchy_theme_export.' + (installsHere(themeEnv(ctx.app)) ? ' Or omarchy_theme_install for this machine. Applying it is for the person, in the editor.' : ' This machine does not run Omarchy: the person installs and applies the theme on an Omarchy device, where this file syncs.') + ' Alternatives later are design_branch_create branches in this file, not new files.',
       ...(out.target === 'desktop' ? { displays_note: DISPLAY_RUNTIME_NOTE } : {}),
     };
   });

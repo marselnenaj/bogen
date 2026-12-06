@@ -4,6 +4,7 @@ import type { CommentAttachment } from '@bogen/core';
 import { canRecord, dropRecording, MAX_RECORD_SECONDS, sendRecording, startRecording, voiceStatus, type Recording, type VoiceStatus } from '../phone/voice.ts';
 import { editor } from '../state/store.ts';
 import { useT } from '../i18n/react.ts';
+import { useKindPlatform } from '../lib/kind-platform.ts';
 import { IconButton } from './controls.tsx';
 import { clockOf } from './VoiceNote.tsx';
 import { canStart, micProblem, pushLevel, voiceOutcome, type VoicePhase, type VoiceProblem, type VoiceUse } from './voice-state.ts';
@@ -195,6 +196,9 @@ export function VoiceRecording({ voice, testId }: { voice: Voice; testId: string
 /** The line under the field: what the microphone is doing, what came of it, or what stands in its way. */
 export function VoiceNotice({ voice, testId }: { voice: Voice; testId: string }) {
   const t = useT();
+  // On a Mac (the server runs on macOS, as Bogen.app's does) there is no Voxtype, the microphone is allowed in System
+  // Settings, and Bogen.app's server takes only PATH from the login shell, so BOGEN_TRANSCRIBER would not reach it.
+  const mac = useKindPlatform().host === 'macos';
   const name = voice.status?.transcriber?.name;
   if (voice.phase === 'recording') {
     const line = voice.use === 'comment' && voice.status && !voice.status.transcriber
@@ -208,11 +212,17 @@ export function VoiceNotice({ voice, testId }: { voice: Voice; testId: string })
       <div className="voice-setup" role="dialog" aria-label={t('Speech needs a local model')} data-testid={`${testId}-voice-setup`}>
         <strong>{t('Speech needs a local model')}</strong>
         <p>{t('Bogen writes speech out only on this computer, and there is no speech model here yet.')}</p>
-        <ul>
-          <li>{t.rich('On Omarchy, pick Voxtype in the Omarchy menu under Setup, Defaults, Dictation, or run {command}. Bogen finds it by itself.', { command: <code>omarchy-install-dictation-voxtype</code> })}</li>
-          <li>{t.rich('Or whisper.cpp with a model in {path}', { path: <code>~/.local/share/whisper.cpp/models</code> })}</li>
-          <li>{t.rich('Or your own command in {name}', { name: <code>BOGEN_TRANSCRIBER</code> })}</li>
-        </ul>
+        {mac ? (
+          <ul>
+            <li>{t.rich('On a Mac, install whisper.cpp and ffmpeg with Homebrew ({command}), then download a Whisper model such as {model} into {path}. Bogen finds both by itself.', { command: <code>brew install whisper-cpp ffmpeg</code>, model: <code>ggml-base.bin</code>, path: <code>~/.local/share/whisper.cpp/models</code> })}</li>
+          </ul>
+        ) : (
+          <ul>
+            <li>{t.rich('On Omarchy, pick Voxtype in the Omarchy menu under Setup, Defaults, Dictation, or run {command}. Bogen finds it by itself.', { command: <code>omarchy-install-dictation-voxtype</code> })}</li>
+            <li>{t.rich('Or whisper.cpp with a model in {path}', { path: <code>~/.local/share/whisper.cpp/models</code> })}</li>
+            <li>{t.rich('Or your own command in {name}', { name: <code>BOGEN_TRANSCRIBER</code> })}</li>
+          </ul>
+        )}
         <div className="voice-setup-actions">
           <button type="button" className="btn-primary" onClick={voice.recheck} data-testid={`${testId}-voice-recheck`}>{t('Check again')}</button>
           <button type="button" className="run-link" onClick={voice.dismiss}>{t('Close')}</button>
@@ -221,7 +231,7 @@ export function VoiceNotice({ voice, testId }: { voice: Voice; testId: string })
     );
   }
   if (voice.problem) {
-    const line = voice.problem === 'denied' ? t('The microphone is blocked for Bogen. Allow it in the browser\'s site settings, then try again.')
+    const line = voice.problem === 'denied' ? (mac ? t('The microphone is blocked for Bogen. Allow Bogen in System Settings under Privacy & Security, Microphone, then try again.') : t('The microphone is blocked for Bogen. Allow it in the browser\'s site settings, then try again.'))
       : voice.problem === 'no-mic' ? t('No microphone was found. Connect one, then try again.')
       : voice.problem === 'unsupported' ? t('This browser cannot record here.')
       : voice.problem === 'nothing' ? t('Nothing was understood in the recording. Try again a little closer to the microphone.')

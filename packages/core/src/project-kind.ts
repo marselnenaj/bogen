@@ -2,18 +2,18 @@ import type { BogenDoc } from './doc.ts';
 
 /**
  * What a file is a design for, so Home can group files by kind beside their folders. A person can always say it; until
- * then Bogen reads only what a file states about itself: an Omarchy theme record and its target, a brand, artboards
+ * then Bogen reads only what a file states about itself: a Mac or an Omarchy theme record and its target, a brand, artboards
  * marked as web pages. A generic design stays "Other designs": a name or a size is not evidence of what it is for.
  * Plugins and widgets here are the designs of their UI and assets; nothing here builds or installs them.
  */
 
-export type ProjectType = 'website' | 'app' | 'omarchy-theme' | 'omarchy-plugin' | 'omasidebar-widget' | 'brand' | 'design';
+export type ProjectType = 'website' | 'app' | 'mac-theme' | 'omarchy-theme' | 'omarchy-plugin' | 'omasidebar-widget' | 'brand' | 'design';
 export type AppPlatform = 'ios' | 'android' | 'desktop';
 export type ThemePlatform = 'desktop' | 'mobile';
 
 export interface ProjectInfo {
   type: ProjectType;
-  /** For an app: one or more of ios, android, desktop. For an Omarchy theme: desktop or mobile. */
+  /** For an app: one or more of ios, android, desktop. For a Mac theme: desktop and/or app. For an Omarchy theme: desktop or mobile. */
   platforms?: string[];
   /** Who said it: the person, or Bogen from the file's own records. */
   source: 'person' | 'file' | 'unknown';
@@ -22,7 +22,8 @@ export interface ProjectInfo {
 export const PROJECT_TYPES: { type: ProjectType; label: string; one: string }[] = [
   { type: 'website', label: 'Websites', one: 'Website' },
   { type: 'app', label: 'Apps', one: 'App' },
-  { type: 'omarchy-theme', label: 'Themes', one: 'Theme' },
+  { type: 'mac-theme', label: 'Mac themes', one: 'Mac theme' },
+  { type: 'omarchy-theme', label: 'Omarchy themes', one: 'Omarchy theme' },
   { type: 'omarchy-plugin', label: 'Omarchy plugins', one: 'Omarchy plugin' },
   { type: 'omasidebar-widget', label: 'Omasidebar widgets', one: 'Omasidebar widget' },
   { type: 'brand', label: 'Brand systems', one: 'Brand system' },
@@ -31,6 +32,7 @@ export const PROJECT_TYPES: { type: ProjectType; label: string; one: string }[] 
 
 export const PLATFORMS: Partial<Record<ProjectType, { id: string; label: string }[]>> = {
   app: [{ id: 'ios', label: 'iOS' }, { id: 'android', label: 'Android' }, { id: 'desktop', label: 'Desktop' }],
+  'mac-theme': [{ id: 'desktop', label: 'Mac desktop' }, { id: 'app', label: 'Mac app appearance' }],
   'omarchy-theme': [{ id: 'desktop', label: 'Omarchy Desktop' }, { id: 'mobile', label: 'Omarchy Mobile' }],
 };
 
@@ -57,6 +59,12 @@ export function readProject(doc: BogenDoc, isBrand = false): ProjectInfo {
   const own = cleanProject(doc.meta.get(PROJECT_META_KEY));
   if (own) return { ...own, source: 'person' };
   if (isBrand) return { type: 'brand', source: 'file' };
+  // A Mac theme says which of its two scopes it designs: the desktop, the person's own apps, or both.
+  const mac = doc.meta.get('macTheme') as { scopes?: unknown } | undefined;
+  if (mac && typeof mac === 'object' && Array.isArray(mac.scopes)) {
+    const scopes = ['desktop', 'app'].filter((s) => (mac.scopes as unknown[]).includes(s));
+    if (scopes.length) return { type: 'mac-theme', platforms: scopes, source: 'file' };
+  }
   const theme = doc.meta.get('omarchyTheme') as { target?: unknown } | undefined;
   if (theme && typeof theme === 'object') return { type: 'omarchy-theme', platforms: [theme.target === 'mobile' ? 'mobile' : 'desktop'], source: 'file' };
   for (const page of doc.getPages()) {

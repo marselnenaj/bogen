@@ -7,13 +7,16 @@ import { t } from '../i18n/store.ts';
 export interface FileProject { type: string; platforms?: string[]; source: 'person' | 'file' | 'unknown' }
 /** A theme project's compact record in the file index: its identity and its branches, never its content. */
 export interface FileTheme { name: string; slug: string | null; from?: string; target: 'desktop' | 'mobile'; profile?: string; project?: string; branch: string; branchName?: string; branches: { id: string; name: string }[]; /** Brought into another theme project as a branch (the server's consolidation): a kept copy, not a project of its own. */ consolidatedInto?: { fileId: string; branchId: string; at: number; changed: boolean } }
-export interface FileEntry { id: string; name: string; updatedAt: number | string; lastEdit?: RecentEdit; createdAt?: number | string; folder?: string; thumbnail?: string; project?: FileProject; theme?: FileTheme; /** Set on the client: copies brought into this theme project, kept as files. */ keptCopies?: FileEntry[] }
+/** A Mac theme file's compact record (the server's FileEntry.macTheme): identity is main's, branches as they are. */
+export interface FileMacTheme { name: string; slug: string; scopes: ('desktop' | 'app')[]; project?: string; branch: string; branchName?: string; branches: { id: string; name: string }[] }
+export interface FileEntry { id: string; name: string; updatedAt: number | string; lastEdit?: RecentEdit; createdAt?: number | string; folder?: string; thumbnail?: string; project?: FileProject; theme?: FileTheme; macTheme?: FileMacTheme; /** Set on the client: copies brought into this theme project, kept as files. */ keptCopies?: FileEntry[] }
 /**
  * An agent CLI as the server lists it. `reason` says why it cannot run here; `checked` whether the CLI itself was
  * asked yet (the newer runners are only looked up on PATH until someone picks one); `installed` that a runner Bogen
  * does not run itself is there all the same, for `bogen install`.
  */
 export interface Runner { id: string; available: boolean; version?: string; reason?: string; checked?: boolean; installed?: boolean }
+
 export interface Theme { name?: string; mode?: 'dark' | 'light'; vars: Record<string, string>; font?: string }
 export interface StatusAgent { name: string; fileId: string; fileName?: string; status: 'working' | 'idle'; lastTool?: string; at?: number }
 export interface PeerInfo { id: string; name: string; state: 'connected' | 'offline'; lastSyncAt: number | null; pending: number; error?: string; version?: string; versionMismatch?: boolean; here?: { fileId: string; people: { name: string; selection: number }[] }[] }

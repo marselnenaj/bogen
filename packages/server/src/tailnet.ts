@@ -44,6 +44,8 @@ export function normalizePeerUrl(raw: string, allowAnyHost = false): string {
 /** Where the Tailscale CLI may be. A LaunchAgent's PATH is short, and on a Mac the CLI often lives in the app. */
 export function tailscaleCommands(platform: NodeJS.Platform = process.platform, home = homedir()): string[] {
   const common = ['tailscale', '/usr/bin/tailscale', '/usr/local/bin/tailscale'];
+  // The Tailscale installer for Windows puts the CLI here; PATH may not have it in a GUI-started app.
+  if (platform === 'win32') return ['tailscale', 'C:\\Program Files\\Tailscale\\tailscale.exe'];
   if (platform !== 'darwin') return common;
   return [
     ...common, '/opt/homebrew/bin/tailscale',
@@ -230,7 +232,10 @@ export class TailnetListener {
   constructor(private readonly options: TailnetListenerOptions) {}
 
   get url(): string | null {
-    return this.address ? `http://${this.address}:${this.options.port()}` : null;
+    if (!this.address) return null;
+    // An IPv6 address needs brackets in a URL. Tailscale's own address here is IPv4; tests may bind ::1.
+    const host = isIP(this.address) === 6 ? `[${this.address}]` : this.address;
+    return `http://${host}:${this.options.port()}`;
   }
 
   start(): void {

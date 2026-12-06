@@ -5,9 +5,17 @@
 // Three readings, each optional: MemAvailable from /proc/meminfo, the time tasks stalled on memory from PSI
 // (/proc/pressure/memory, `full avg10`), and the headroom of this process's cgroup (memory.max - memory.current).
 // Whatever is missing is left out; no reading means "ok", so other systems behave as before.
+//
+// macOS has no /proc. There the kernel's own verdict is read instead: `kern.memorystatus_vm_pressure_level` (1 normal,
+// 2 warning, 4 critical; the same level that drives the system's memory-pressure notifications and Activity Monitor's
+// pressure graph), with `kern.memorystatus_level` (percent of memory the kernel counts as free) and `hw.memsize` for
+// the description. macOS keeps memory full of caches and compresses before it pages, so the free percentage alone
+// would call a healthy Mac short: only the pressure level decides the level there.
 
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { freemem } from 'node:os';
 
 export type MemoryLevel = 'ok' | 'low' | 'critical';
 
@@ -18,6 +26,12 @@ export interface MemoryReading {
   stallFull?: number;
   /** The cgroup's limit minus its use, bytes, when it has a limit. */
   cgroupHeadroom?: number;
+  /** macOS: the kernel's memory-pressure level. Decides the level on its own when present. */
+  osPressure?: 'normal' | 'warn' | 'critical';
+  /** macOS: percent of memory the kernel counts as free, for the description only. */
+  freePercent?: number;
+  /** macOS: physical memory, bytes, for the description only. */
+  total?: number;
 }
 
 export interface MemoryThresholds {
@@ -59,8 +73,44 @@ function read(path: string): string | null {
   }
 }
 
-/** Reads the three numbers from files; tests point it at their own. */
-export function readMemory(sources: MemorySources = {}): MemoryReading {
+const DARWIN_KEYS = ['hw.memsize', 'kern.memorystatus_level', 'kern.memorystatus_vm_pressure_level'];
+
+/** Parses `sysctl <keys>` output (`name: value` per line). Missing or odd lines are left out. */
+export function parseDarwinSysctl(text: string): MemoryReading {
+  const values = new Map<string, number>();
+  for (const line of text.split('\n')) {
+    const m = /^([\w.]+):\s*(\d+)\s*$/.exec(line.trim());
+    if (m) values.set(m[1]!, Number(m[2]));
+  }
+  const out: MemoryReading = {};
+  const total = values.get('hw.memsize');
+  if (total && total > 0) out.total = total;
+  const free = values.get('kern.memorystatus_level');
+  if (free !== undefined && free >= 0 && free <= 100) out.freePercent = free;
+  const level = values.get('kern.memorystatus_vm_pressure_level');
+  // xnu: kVMPressureNormal 1, kVMPressureWarning 2, kVMPressureUrgent 3, kVMPressureCritical 4.
+  if (level === 1) out.osPressure = 'normal';
+  else if (level === 2) out.osPressure = 'warn';
+  else if (level === 3 || level === 4) out.osPressure = 'critical';
+  return out;
+}
+
+/** macOS: one `sysctl` call. Its output stays readable when one key is unknown, so partial output still counts. */
+export function readDarwinMemory(run: (file: string, args: string[]) => string = (file, args) => execFileSync(file, args, { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] })): MemoryReading {
+  try {
+    return parseDarwinSysctl(run('/usr/sbin/sysctl', DARWIN_KEYS));
+  } catch (e) {
+    const stdout = (e as { stdout?: unknown }).stdout;
+    return typeof stdout === 'string' ? parseDarwinSysctl(stdout) : {};
+  }
+}
+
+/** Reads the three numbers from files; tests point it at their own. On macOS without test sources, asks the kernel. */
+export function readMemory(sources: MemorySources = {}, platform: NodeJS.Platform = process.platform): MemoryReading {
+  if (platform === 'darwin' && !Object.keys(sources).length) return readDarwinMemory();
+  // Windows: os.freemem() is GlobalMemoryStatusEx's available physical memory (libuv), which is what Task Manager
+  // calls Available. There is no pressure stall figure, so the thresholds on available memory decide alone.
+  if (platform === 'win32' && !Object.keys(sources).length) return { available: freemem() };
   const s = { ...SYSTEM, ...sources };
   const out: MemoryReading = {};
   const meminfo = read(s.meminfo);
@@ -81,6 +131,7 @@ export function readMemory(sources: MemorySources = {}): MemoryReading {
 }
 
 export function levelOf(r: MemoryReading, t: MemoryThresholds = DEFAULT_THRESHOLDS): MemoryLevel {
+  if (r.osPressure) return r.osPressure === 'critical' ? 'critical' : r.osPressure === 'warn' ? 'low' : 'ok';
   const below = (v: number | undefined, limit: number) => v !== undefined && v < limit;
   const above = (v: number | undefined, limit: number) => v !== undefined && v > limit;
   if (below(r.available, t.criticalAvailable) || below(r.cgroupHeadroom, t.criticalHeadroom) || above(r.stallFull, t.criticalStall)) return 'critical';
@@ -93,6 +144,8 @@ export function describeMemory(r: MemoryReading): string {
   if (r.available !== undefined) parts.push(`${Math.round(r.available / MB)} MB available`);
   if (r.cgroupHeadroom !== undefined) parts.push(`${Math.round(r.cgroupHeadroom / MB)} MB left to this service`);
   if (r.stallFull !== undefined) parts.push(`memory stalls ${r.stallFull}%`);
+  if (r.osPressure) parts.push(`macOS memory pressure ${r.osPressure}`);
+  if (r.freePercent !== undefined) parts.push(`${r.freePercent}% free${r.total ? ` of ${Math.round(r.total / MB / 1024)} GB` : ''}`);
   return parts.join(', ') || 'no memory reading';
 }
 

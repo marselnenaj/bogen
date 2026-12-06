@@ -17,6 +17,7 @@ import { screenFingerprint } from './screen-previews.ts';
 import type { FileEntry, Storage } from './storage.ts';
 import type { Room, Rooms } from './sync.ts';
 import { themeIndexOf } from './theme-projects.ts';
+import { macThemeIndexOf } from './mac-theme-projects.ts';
 import { atomicWrite, errorMessage, HttpError } from './util.ts';
 
 const CHANGE_SETTLE_MS = 300;
@@ -140,8 +141,10 @@ export class Brands {
       const project = readProject(doc, Boolean(kind));
       // A theme's identity and branches, for finding its project and listing the library without loading it.
       const theme = kind ? undefined : themeIndexOf(doc, entry.theme);
-      if (entry.kind !== kind || entry.brandId !== brandId || JSON.stringify(entry.project) !== JSON.stringify(project) || JSON.stringify(entry.theme) !== JSON.stringify(theme)) {
-        storage.update(room.id, { kind, brandId, project, theme });
+      // The same for a Mac theme (mac-theme-projects.ts).
+      const macTheme = kind ? undefined : macThemeIndexOf(doc, entry.macTheme);
+      if (entry.kind !== kind || entry.brandId !== brandId || JSON.stringify(entry.project) !== JSON.stringify(project) || JSON.stringify(entry.theme) !== JSON.stringify(theme) || JSON.stringify(entry.macTheme) !== JSON.stringify(macTheme)) {
+        storage.update(room.id, { kind, brandId, project, theme, macTheme });
         this.deps.hub.broadcast({ t: 'files' });
       }
     };
@@ -218,8 +221,9 @@ export class Brands {
       const project = readProject(probe, Boolean(kind));
       const entry = storage.get(id);
       const theme = kind || !entry ? undefined : themeIndexOf(probe, entry.theme);
-      if (entry && (entry.kind !== kind || entry.brandId !== brandId || JSON.stringify(entry.project) !== JSON.stringify(project) || JSON.stringify(entry.theme) !== JSON.stringify(theme))) {
-        storage.update(id, { kind, brandId, project, theme });
+      const macTheme = kind || !entry ? undefined : macThemeIndexOf(probe, entry.macTheme);
+      if (entry && (entry.kind !== kind || entry.brandId !== brandId || JSON.stringify(entry.project) !== JSON.stringify(project) || JSON.stringify(entry.theme) !== JSON.stringify(theme) || JSON.stringify(entry.macTheme) !== JSON.stringify(macTheme))) {
+        storage.update(id, { kind, brandId, project, theme, macTheme });
         this.deps.hub.broadcast({ t: 'files' });
         if (kind) this.deps.hub.broadcast({ t: 'brand', id });
       }

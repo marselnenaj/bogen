@@ -66,10 +66,13 @@ function peersFromConfig(home: string): PeersReply {
 /** Every check changes nothing: it reads files, asks programs for their status, and looks at ports. */
 export async function runChecks(conn: Connection, emit: (check: Check) => void): Promise<void> {
   const line = (state: CheckState, label: string, detail?: string, fix?: string) => emit({ state, label, ...(detail ? { detail } : {}), ...(fix ? { fix } : {}) });
+  // Inside Bogen.app the app owns the server, Node and the browser: fixes point at the app, never at systemctl or pacman.
+  const app = process.platform === 'darwin' && Boolean(process.env.BOGEN_MACOS_APP_ID);
+  const mac = process.platform === 'darwin';
 
   const [major, minor] = process.versions.node.split('.').map(Number) as [number, number];
   const nodeOk = major > NODE_MIN[0]! || (major === NODE_MIN[0] && minor >= NODE_MIN[1]!);
-  line(nodeOk ? 'ok' : 'fail', 'Node', `${process.version} at ${process.execPath}`, nodeOk ? undefined : 'mise use -g node@24');
+  line(nodeOk ? 'ok' : 'fail', 'Node', `${process.version} at ${process.execPath}`, nodeOk ? undefined : app ? 'download Bogen.app again' : 'mise use -g node@24');
 
   const home = bogenHome();
   try {
@@ -90,20 +93,21 @@ export async function runChecks(conn: Connection, emit: (check: Check) => void):
     else if (active.out.trim() !== 'active') line(status ? 'note' : 'fail', 'Service', `bogen.service is ${active.out.trim() || 'unknown'}${status ? ', and something else answers on the port' : ''}`, status ? 'bogen stop && systemctl --user enable --now bogen.service' : 'systemctl --user enable --now bogen.service');
     else line('note', 'Service', `bogen.service runs, but is ${enabled.out.trim() || 'not enabled'}, so it will not start at login`, 'systemctl --user enable bogen.service');
   } else {
-    line('note', 'Service', 'no user service here; the server starts by itself with `bogen mcp` or `bogen start`', process.platform === 'linux' ? 'bogen omarchy install' : undefined);
+    if (app) line('ok', 'Service', 'Bogen.app runs the server while it is open; `bogen mcp` opens the app when it is closed');
+    else line('note', 'Service', 'no user service here; the server starts by itself with `bogen mcp` or `bogen start`', process.platform === 'linux' ? 'bogen omarchy install' : undefined);
   }
 
   if (status) {
     line('ok', 'Server', `running at ${conn.url}, ${status.files} files, version ${status.version}`);
-    if (status.version !== FULL_VERSION) line('fail', 'Server version', `the running server is ${status.version}, this command is ${FULL_VERSION}`, existsSync(unit) ? 'systemctl --user restart bogen.service' : 'bogen stop && bogen start');
+    if (status.version !== FULL_VERSION) line('fail', 'Server version', `the running server is ${status.version}, this command is ${FULL_VERSION}`, app ? 'quit and reopen Bogen.app' : existsSync(unit) ? 'systemctl --user restart bogen.service' : 'bogen stop && bogen start');
   } else if (probed.state === 'busy') line('fail', 'Server', `something on ${conn.url} took the connection and did not reply within 2 s, most likely Bogen waiting on a busy disk`, existsSync(unit) ? 'journalctl --user -u bogen -n 50' : undefined);
-  else line('note', 'Server', 'not running', existsSync(unit) ? 'systemctl --user start bogen.service' : 'bogen start');
+  else line('note', 'Server', 'not running', app ? 'open Bogen.app' : existsSync(unit) ? 'systemctl --user start bogen.service' : 'bogen start');
 
   const editor = editorRoot();
   line(editor ? 'ok' : 'note', 'Editor', editor ?? 'not built, MCP still works', editor ? undefined : 'npm run build');
 
   const browser = findBrowser();
-  if (!browser) line('fail', 'Browser', 'none found, and screenshots and exports need one', 'sudo pacman -S chromium, or set BOGEN_BROWSER to a Chromium-based browser');
+  if (!browser) line('fail', 'Browser', 'none found, and screenshots and exports need one', app ? 'the headless browser inside Bogen.app is missing: download Bogen.app again' : mac ? 'set BOGEN_BROWSER to a Chromium-based browser' : 'sudo pacman -S chromium, or set BOGEN_BROWSER to a Chromium-based browser');
   else {
     const renderer = new Renderer(async () => null);
     try {
@@ -114,7 +118,7 @@ export async function runChecks(conn: Connection, emit: (check: Check) => void):
       const shot = await renderer.screenshot(doc, { pageId: page });
       line(shot.bytes.length > 0 ? 'ok' : 'fail', 'Browser', `${browser} rendered a test image`);
     } catch (e) {
-      line('fail', 'Browser', `${browser}: ${errorMessage(e)}`, 'set BOGEN_BROWSER to a Chromium-based browser that starts');
+      line('fail', 'Browser', `${browser}: ${errorMessage(e)}`, app ? 'see ~/Library/Logs/Bogen/backend.log; if it persists, download Bogen.app again' : 'set BOGEN_BROWSER to a Chromium-based browser that starts');
     } finally {
       await renderer.close();
     }
@@ -125,8 +129,8 @@ export async function runChecks(conn: Connection, emit: (check: Check) => void):
   const reply = (status ? await peersFromServer(conn) : null) ?? peersFromConfig(home);
   const wantsTailnet = reply.tailnet === true || reply.peers.length > 0;
   if (address) line('ok', 'Tailnet address', address);
-  else if (!tailscale) line('note', 'Tailnet address', 'Tailscale is not installed; device sync needs it', 'sudo pacman -S tailscale && sudo systemctl enable --now tailscaled && sudo tailscale up');
-  else line(wantsTailnet ? 'fail' : 'note', 'Tailnet address', 'Tailscale is installed but not up', 'sudo tailscale up');
+  else if (!tailscale) line('note', 'Tailnet address', 'Tailscale is not installed; device sync needs it', mac ? 'install the Tailscale app from tailscale.com and sign in' : 'sudo pacman -S tailscale && sudo systemctl enable --now tailscaled && sudo tailscale up');
+  else line(wantsTailnet ? 'fail' : 'note', 'Tailnet address', 'Tailscale is installed but not up', mac ? 'open Tailscale and connect' : 'sudo tailscale up');
 
   if (address) {
     const listening = await tcpProbe(address, 29990, 1500);
@@ -201,7 +205,7 @@ async function phoneChecks(line: (state: CheckState, label: string, detail?: str
   if (!saved?.on) return;
   const serveCommand = `tailscale serve --bg --https=${saved.httpsPort} http://127.0.0.1:${saved.port}`;
   const listening = await tcpProbe('127.0.0.1', saved.port, 1500);
-  line(listening === 'open' ? 'ok' : 'fail', 'Phone listener', listening === 'open' ? `answers on 127.0.0.1:${saved.port}` : `nothing listens on 127.0.0.1:${saved.port}`, listening === 'open' ? undefined : 'systemctl --user restart bogen.service, or bogen phone on');
+  line(listening === 'open' ? 'ok' : 'fail', 'Phone listener', listening === 'open' ? `answers on 127.0.0.1:${saved.port}` : `nothing listens on 127.0.0.1:${saved.port}`, listening === 'open' ? undefined : process.platform === 'darwin' ? 'quit and reopen Bogen.app, or bogen phone on' : 'systemctl --user restart bogen.service, or bogen phone on');
   if (!hasTailscale) {
     line('fail', 'Phone serve', 'Tailscale is not installed, and the phone reaches Bogen through it');
     return;

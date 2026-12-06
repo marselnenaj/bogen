@@ -4,6 +4,16 @@ import type { RunLanguageChoice } from '@bogen/core';
 import type { TextSpan } from '@bogen/core';
 import { t } from '../i18n/store.ts';
 
+export type MacScope = 'desktop' | 'app';
+export type MacAppearance = 'light' | 'dark' | 'auto';
+export interface MacDisplay { id: string; label: string; width: number; height: number; scale: number; source: 'preset' | 'this-mac' | 'custom' }
+export interface MacCapability { id: string; scope: MacScope; status: 'supported' | 'manual' | 'preview-only' | 'not-offered'; title: string; detail: string }
+export interface MacThemesState { host: 'macos' | 'other'; scopes: MacScope[]; displays: MacDisplay[]; presets: MacDisplay[]; capabilities: MacCapability[] }
+export interface MacThemeInfo {
+  name: string; slug: string; scopes: MacScope[]; appearance: MacAppearance; displays: MacDisplay[]; host: 'macos' | 'other';
+  accent: { designed: string | null; systemAccent: string }; capabilities: MacCapability[]; files: string[];
+}
+
 export type RunScope = 'prompt' | 'comment';
 export interface RunChoiceValue { model?: string; effort?: string }
 export interface RunnerModel { id: string; label: string; resolvedId?: string; description?: string; efforts?: string[]; defaultEffort?: string }
@@ -70,6 +80,9 @@ export interface ThemeInfo {
   previews: { desktop: boolean; unlock: boolean; boot: boolean };
   displays: ThemeDisplay[]; wallpapers: ThemeWallpaper[];
   generated: string[]; problems: string[]; notes: string[]; apply: ApplyState; keys: number;
+  /** Whether this host can install/apply Omarchy themes. */
+  installsHere?: boolean;
+  devices?: ThemeDevice[];
   /** The portrait background plugin on this machine, for a desktop theme with compositions. */
   portrait?: PortraitPlugin;
 }
@@ -87,6 +100,7 @@ export interface DisplayChoices {
   monitors: { name: string; label: string; width: number; height: number; usable: boolean; reason?: string; present: boolean }[];
 }
 export type DisplayRequest = { preset: string } | { monitor: string } | { width: number; height: number };
+export interface ThemeDevice { id: string; name: string; state: 'connected' | 'offline' }
 export interface ThemeWritten { dir: string; files: string[]; git?: string | null; archive?: boolean; generated: string[]; problems: string[] }
 export interface ThemeInstalled { name: string; dir: string; replaced: boolean; overStock: boolean; files: string[]; generated: string[]; problems: string[] }
 
@@ -128,11 +142,23 @@ export const agentApi = {
   branchConflict: async (fileId: string, id: string) => asJson<{ id: string; name: string }>(await fetch(`/api/files/${fileId}/conflicts/${id}/branch`, send('POST', {}))),
   palette: async () => asJson<{ name: string | null; tokens: { name: string; kind: string; value: string }[] }>(await fetch('/api/omarchy/palette')),
   importPalette: async (fileId: string) => asJson<{ imported: number; name?: string }>(await fetch('/api/omarchy/palette', send('POST', { fileId }))),
-  omarchyThemes: async () => asJson<{ onOmarchy: boolean; themes: InstalledTheme[]; apply: ApplyState; screens: { width: number; height: number }[] }>(await fetch('/api/omarchy/themes')),
+  omarchyThemes: async () => asJson<{ onOmarchy: boolean; installsHere?: boolean; devices?: ThemeDevice[]; themes: InstalledTheme[]; apply: ApplyState; screens: { width: number; height: number }[] }>(await fetch('/api/omarchy/themes')),
   createTheme: async (body: { from?: string; name?: string; target?: 'desktop' | 'mobile'; copy?: boolean }) => asJson<{ file_id: string; name: string; left: string[]; reused?: boolean }>(await fetch('/api/omarchy/themes', send('POST', body))),
   themeInfo: async (fileId: string) => asJson<{ theme: ThemeInfo | null; candidate?: boolean }>(await fetch(`/api/omarchy/theme/${fileId}`)),
   adoptTheme: async (fileId: string, body: { name: string; target: 'desktop' | 'mobile' }) => asJson<{ theme: ThemeInfo | null }>(await fetch(`/api/omarchy/theme/${fileId}/adopt`, send('POST', body))),
   updateTheme: async (fileId: string, patch: { name?: string; mode?: 'dark' | 'light'; icons?: string | null }) => asJson<{ theme: ThemeInfo | null }>(await fetch(`/api/omarchy/theme/${fileId}`, send('PATCH', patch))),
+  macThemes: async () => asJson<MacThemesState>(await fetch('/api/mac/themes')),
+  createMacTheme: async (body: { name?: string; scopes?: MacScope[]; appearance?: MacAppearance; displays?: string[]; file_id?: string; new_project?: boolean }) => asJson<{ file_id: string; name: string }>(await fetch('/api/mac/themes', send('POST', body))),
+  macThemeInfo: async (fileId: string) => asJson<{ theme: MacThemeInfo | null; other?: 'omarchy-theme' }>(await fetch(`/api/mac/theme/${fileId}`)),
+  updateMacTheme: async (fileId: string, patch: { name?: string; appearance?: MacAppearance }) => asJson<{ theme: MacThemeInfo }>(await fetch(`/api/mac/theme/${fileId}`, send('PATCH', patch))),
+  /** The bundle as a zip, and what the export had to leave out. */
+  exportMacTheme: async (fileId: string) => {
+    const res = await fetch(`/api/mac/theme/${fileId}/export`, send('POST', { to: 'zip' }));
+    if (!res.ok) await asJson(res);
+    let problems: string[] = [];
+    try { problems = JSON.parse(decodeURIComponent(res.headers.get('X-Bogen-Problems') ?? '%5B%5D')) as string[]; } catch { /* none said */ }
+    return { blob: await res.blob(), problems };
+  },
   exportThemeTar: async (fileId: string) => {
     const res = await fetch(`/api/omarchy/theme/${fileId}/export`, send('POST', { to: 'tar' }));
     if (!res.ok) await asJson(res);

@@ -46,6 +46,8 @@ export interface ThemeEnv {
   stateFile: string;
   /** `$OMAMOBILE_PATH`, present on a phone running Omarchy Mobile. Its presence makes this machine a mobile host. */
   omamobilePath: string;
+  /** The operating system; tests set it. Installing and applying only happen on Linux, where Omarchy runs. */
+  platform?: NodeJS.Platform;
 }
 
 export function themeEnv(app: BogenServer, env: NodeJS.ProcessEnv = process.env): ThemeEnv {
@@ -97,13 +99,25 @@ const stockThemes = (env: ThemeEnv) => join(env.omarchyPath, 'themes');
 const stateDir = (env: ThemeEnv) => join(env.home, '.local', 'state', 'omarchy', 'current');
 
 export function onOmarchy(env: ThemeEnv): boolean {
+  if ((env.platform ?? process.platform) !== 'linux') return false;
   return existsSync(stockThemes(env)) || existsSync(join(env.home, '.config', 'omarchy'));
 }
 
 /**
- * Whether this machine is offered the Bogen collection: its presets are Omarchy desktop themes, so an Omarchy desktop
- * only. A Mac or Windows machine, or a phone running Omarchy Mobile, is not.
+ * Whether this machine may install and apply themes: Omarchy is Linux, with Hyprland and `omarchy theme set`. On a Mac
+ * (or anywhere else) a theme is designed and exported, and installed on an Omarchy device it syncs to.
  */
+export function installsHere(env: ThemeEnv): boolean {
+  return (env.platform ?? process.platform) === 'linux';
+}
+
+export const NOT_OMARCHY_HERE = 'This computer does not run Omarchy, so Bogen does not install or apply themes here. Export the theme as a .tar.gz or a folder, or open this file on a paired Omarchy device, where it syncs, and install and apply it there.';
+
+function requireInstallsHere(env: ThemeEnv): void {
+  if (!installsHere(env)) throw new HttpError(409, NOT_OMARCHY_HERE);
+}
+
+/** The bundled desktop collection is offered only on an Omarchy desktop. */
 export function collectionAvailable(env: ThemeEnv): boolean {
   return onOmarchy(env) && hostTarget(env) === 'desktop';
 }
@@ -1569,6 +1583,7 @@ export interface InstallResult { name: string; dir: string; replaced: boolean; o
  * after resolving links, and a theme folder that is itself a link is refused.
  */
 export async function installTheme(env: ThemeEnv, theme: ThemeExport, options: { overwrite?: boolean } = {}): Promise<InstallResult> {
+  requireInstallsHere(env);
   const slug = theme.slug;
   if (!validThemeName(slug)) throw new HttpError(400, `${slug} is not a theme name Omarchy accepts.`);
   assertTargetMatches(env, theme.target, theme.name);
@@ -1608,6 +1623,8 @@ export async function installTheme(env: ThemeEnv, theme: ThemeExport, options: {
 
 /** Refuses installing a file of the other target here, before anything is rendered. */
 export async function assertFileInstallable(app: BogenServer, env: ThemeEnv, fileId: string): Promise<void> {
+  // Off Omarchy (a Mac), nothing is installed here at all, whatever the theme's target.
+  requireInstallsHere(env);
   const room = await app.rooms.get(app.requireFile(fileId).id);
   const meta = themeMeta(room.doc);
   if (meta) assertTargetMatches(env, meta.target ?? 'desktop', meta.name);
@@ -1675,6 +1692,7 @@ function themeSet(env: ThemeEnv, name: string): Promise<string> {
 
 /** Records the theme in use, then applies this one. Only on a person's click in the editor. */
 export async function applyTheme(env: ThemeEnv, slug: string): Promise<{ applied: string; previous: string | null; output: string }> {
+  requireInstallsHere(env);
   if (!validThemeName(slug) || !themeDirs(env, slug).length) throw new HttpError(404, `There is no installed theme ${slug}. Install it first.`);
   // A theme Bogen made says what it is for; the stock and other themes say nothing and stay desktop themes.
   assertTargetMatches(env, installedTarget(env, slug), slug);
@@ -1688,6 +1706,7 @@ export async function applyTheme(env: ThemeEnv, slug: string): Promise<{ applied
 }
 
 export async function undoApply(env: ThemeEnv): Promise<{ restored: string; output: string }> {
+  requireInstallsHere(env);
   const state = readState(env);
   if (!state?.previous) throw new HttpError(409, 'There is nothing to undo: Bogen has not applied a theme, or did not know the one before.');
   const output = await themeSet(env, state.previous);
@@ -1735,6 +1754,17 @@ export interface ThemeInfo {
   apply: ReturnType<typeof applyState>;
   /** How many keys colors.toml gets. */
   keys: number;
+  /** False off Omarchy (a Mac): Install and Apply are not offered, export and paired devices are. */
+  installsHere: boolean;
+  /** Paired devices this file syncs to, where it can be installed and applied. */
+  devices: ThemeDevice[];
+}
+
+export interface ThemeDevice { id: string; name: string; state: 'connected' | 'offline' }
+
+/** The paired devices, as remote targets for a theme designed here. */
+export function themeDevices(app: Pick<BogenServer, 'peers'> | { peers?: undefined }): ThemeDevice[] {
+  return (app.peers?.status() ?? []).map((p) => ({ id: p.id, name: p.name, state: p.state }));
 }
 
 export async function themeInfo(app: BogenServer, env: ThemeEnv, fileId: string): Promise<ThemeInfo | null> {
@@ -1775,6 +1805,7 @@ export async function themeInfo(app: BogenServer, env: ThemeEnv, fileId: string)
     notes: displays.length > 1 || wallpapers.length ? [DISPLAY_RUNTIME_NOTE] : [],
     ...(target === 'desktop' && wallpapers.length ? { portrait: portraitPlugin(env) } : {}),
     apply: applyState(env), keys: out.entries.length,
+    installsHere: installsHere(env), devices: themeDevices(app),
   };
 }
 

@@ -96,6 +96,11 @@ const GROUPS: { title: string; intro: string; tools: string[] }[] = [
     tools: ['template_list', 'template_use'],
   },
   {
+    title: 'Mac themes',
+    intro: 'Design a Mac theme in a file: wallpapers for the Mac\'s displays and an appearance kit for the person\'s own apps, then export a data-only bundle. Nothing is applied to the system. See [Mac themes](../mac-themes.md).',
+    tools: ['mac_theme_create', 'mac_theme_info', 'mac_theme_export'],
+  },
+  {
     title: 'Omarchy themes',
     intro: 'Design an Omarchy theme in a file, then export or install it. Only on a server that listens on this machine alone. Applying a theme is the person\'s click in the editor, so no tool runs `omarchy theme set`. See [Design a theme](../omarchy.md#design-a-theme).',
     tools: ['omarchy_theme_list', 'omarchy_theme_projects', 'omarchy_theme_create', 'omarchy_theme_displays', 'omarchy_theme_export', 'omarchy_theme_install'],

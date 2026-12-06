@@ -189,7 +189,8 @@ interface Props {
 /**
  * Themes on Home: the person's Bogen theme projects, drafts included, one row per logical theme with its branches;
  * then the themes installed on this computer to start from. One request per visit and per change of the file list.
- * The theme on disk is only read.
+ * The theme on disk is only read. Home shows it only where Omarchy themes belong (lib/kind-platform.ts): never on a
+ * Mac, where synced Omarchy theme files stay ordinary files in the file list.
  */
 export function OmarchyThemesSection({ folder = null, query = '', platform = null }: Props) {
   // undefined: not answered yet; null: a server without the library.
@@ -212,6 +213,8 @@ export function OmarchyThemesSection({ folder = null, query = '', platform = nul
   }, [load]);
   if (lib === undefined) return null;
   if (lib === null) return <InstalledOnly />;
+  // A server that cannot install Omarchy themes makes none here: the theme on its Home is its own (a Mac theme).
+  if (lib.installsHere === false) return null;
   return <ThemeLibrarySection lib={lib} folder={folder} query={query} platform={platform} onChanged={load} />;
 }
 
@@ -230,8 +233,9 @@ function ThemeLibrarySection({ lib, folder, query, platform, onChanged }: { lib:
   const desktop = inPlatform('desktop', platform);
   const mobile = inPlatform('mobile', platform);
   const colorsOf = useMemo(() => new Map(lib.installed.map((i) => [i.name, i.swatches])), [lib.installed]);
-  // Off Omarchy (a Mac, say) nothing here installs; the person's theme projects still open like any file.
-  if (!lib.onOmarchy && !lib.projects.length) return null;
+  // A Linux machine without Omarchy shows only the person's existing theme projects, which open like any file.
+  const creates = lib.onOmarchy;
+  if (!creates && !lib.projects.length) return null;
   const toggle = () => {
     setOpen(!open);
     storeOpen(!open);
@@ -272,7 +276,7 @@ function ThemeLibrarySection({ lib, folder, query, platform, onChanged }: { lib:
             {t('Themes')}
           </button>
         </h2>
-        {lib.onOmarchy ? (
+        {open && creates ? (
           <div className="tl-actions">
             {open && desktop ? <button type="button" className="btn btn-quiet" onClick={() => void start('new', { target: 'desktop', new_project: true })} disabled={busy !== null} data-testid="omarchy-theme-new" title={t('A palette of its own, backgrounds still to design')}>
               <Plus size={13} /> {busy === 'new' ? t('Laying out the previews…') : t('New theme')}

@@ -1,4 +1,4 @@
-import type { ApplyState, InstalledTheme } from './agent-api.ts';
+import type { ApplyState, InstalledTheme, ThemeDevice } from './agent-api.ts';
 import type { FileEntry } from './api.ts';
 import { t } from '../i18n/store.ts';
 
@@ -30,6 +30,10 @@ export interface ThemeGroup { key: string; label: string; file_ids: string[]; re
 export interface ThemeLibrary {
   onOmarchy: boolean;
   host?: string;
+  /** False on a computer that cannot run Omarchy (a Mac): themes are designed here, installed on an Omarchy device. */
+  installsHere?: boolean;
+  /** Paired Omarchy devices this file syncs to, on such a computer. */
+  devices?: ThemeDevice[];
   apply?: ApplyState;
   current: string | null;
   screens: { width: number; height: number }[];

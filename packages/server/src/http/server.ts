@@ -111,6 +111,7 @@ import { Shares } from '../shares.ts';
 import { StaticListener } from '../static-listener.ts';
 import { fetchPublic } from '../net-guard.ts';
 import { handleDriftRoutes } from './drift-routes.ts';
+import { instanceFromEnv } from '../child-registry.ts';
 import { extensionCors, ExtensionPairings, handleExtensionRoute } from '../extension.ts';
 import { EXTENSION_ROUTE } from '../extension-origin.ts';
 import { cleanTags, imagePalette, References } from '../references.ts';
@@ -173,6 +174,11 @@ export interface ServerOptions extends PeerOptions {
   deployEnv?: NodeJS.ProcessEnv;
   /** Check for a new release once a day, unless the person turned it off. `bogen serve` sets it; tests do not. */
   updateChecks?: boolean;
+  /**
+   * The environment the update settings are read from (BOGEN_UPDATE_CHECK, BOGEN_UPDATE_URL). Default the process's.
+   * Tests give their own, so a fixture's result does not depend on the machine's global policy.
+   */
+  updateEnv?: NodeJS.ProcessEnv;
   /** Make the welcome file on the first start of an empty data folder. `bogen serve` does, unless BOGEN_WELCOME=0. */
   welcome?: boolean;
   /** Tests: the ports of the site and review listeners, 0 for any, and the HTTPS ports they are said to have. */
@@ -564,7 +570,7 @@ export class BogenServer {
       loaded: () => this.rooms.loaded(), projects: this.codeProjects, intervalMs: options.storybookIntervalMs,
       sync: (fileId, project) => this.rooms.get(fileId).then((room) => syncStories(this, fileId, project, (fn) => room.doc.transact(fn, agentOrigin('storybook')))),
     });
-    this.updates = new UpdateWatch(options.home);
+    this.updates = new UpdateWatch(options.home, options.updateEnv ? { env: options.updateEnv } : {});
     this.notifications = new Notifications({ hub: this.hub, storage: this.storage, rooms: this.rooms, fileEvents: this.fileEvents });
     this.replyTargets = new ReplyTargets(options.home);
     this.commentRuns = new CommentRuns({
@@ -773,7 +779,8 @@ export class BogenServer {
     await this.siteListener.start();
     await this.reviewListener.start();
     if (this.options.updateChecks) this.updates.start();
-    await writeFile(join(this.options.home, 'server.json'), JSON.stringify({ pid: process.pid, port: this.port, host: this.options.host ?? '127.0.0.1', version: FULL_VERSION }), { mode: 0o600 });
+    const instance = instanceFromEnv();
+    await writeFile(join(this.options.home, 'server.json'), JSON.stringify({ pid: process.pid, port: this.port, host: this.options.host ?? '127.0.0.1', version: FULL_VERSION, ...(instance ? { instance } : {}) }), { mode: 0o600 });
   }
 
   private async loadOmarchy(): Promise<void> {
@@ -1162,7 +1169,7 @@ export class BogenServer {
     if (await openRoutes(req, res, parts, this.opens, { send: sendJson, json: jsonBody, local: (r) => fromThisDevice(r, guard) })) return;
 
     if (a === 'status' && method === 'GET') {
-      return sendJson(res, 200, { version: this.options.reportVersion ?? FULL_VERSION, port: this.port, pid: process.pid, home: homeId(this.options.home), files: this.storage.list().length, agents: this.rooms.agentInfos(), device: this.peers.device(), peers: this.peers.status(), features: this.teams ? [FEATURE_TEAMS] : [], conflicts: this.peers.conflicts.all().length, update: this.updates.note() });
+      return sendJson(res, 200, { version: this.options.reportVersion ?? FULL_VERSION, port: this.port, pid: process.pid, ...(instanceFromEnv() ? { instance: instanceFromEnv() } : {}), home: homeId(this.options.home), files: this.storage.list().length, agents: this.rooms.agentInfos(), device: this.peers.device(), peers: this.peers.status(), features: this.teams ? [FEATURE_TEAMS] : [], conflicts: this.peers.conflicts.all().length, update: this.updates.note() });
     }
 
     if (await handleDesignBranches(this, req, res, parts)) return;
@@ -1335,7 +1342,8 @@ export class BogenServer {
       if (!b) {
         if (method === 'GET') {
           this.ensureThumbnails();
-          return sendJson(res, 200, this.storage.list().map(({ id, name, updatedAt, createdAt, thumbnail, brandId, folder, project, theme, recentEdits }) => ({ id, name, updatedAt, createdAt, ...(recentEdits?.[0] ? { lastEdit: recentEdits[0] } : {}), ...(thumbnail ? { thumbnail } : {}), ...(brandId ? { brandId } : {}), ...(folder ? { folder } : {}), ...(project ? { project } : {}), ...(theme ? { theme } : {}) })));
+          // The compact theme indexes go along, so Home shows a theme file's branches without loading it.
+          return sendJson(res, 200, this.storage.list().map(({ id, name, updatedAt, createdAt, thumbnail, brandId, folder, project, theme, macTheme, recentEdits }) => ({ id, name, updatedAt, createdAt, ...(recentEdits?.[0] ? { lastEdit: recentEdits[0] } : {}), ...(thumbnail ? { thumbnail } : {}), ...(brandId ? { brandId } : {}), ...(folder ? { folder } : {}), ...(project ? { project } : {}), ...(theme ? { theme } : {}), ...(macTheme ? { macTheme } : {}) })));
         }
         if (method === 'POST') {
           const { name } = await jsonBody(req, CreateBody);

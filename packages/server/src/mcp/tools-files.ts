@@ -61,8 +61,11 @@ export function fileCreateGuard(ctx: ToolContext, name: string | undefined): voi
   }
   // The run's file or the session's, loaded or only indexed: an original plain file does not hide a theme bound since.
   if (intent === 'edit' && bound.some((id) => OMARCHY_THEME_KIND.is(ctx, id))) throw new Error('This run was asked to change a theme, which lives in one file with its branches. file_create is refused: change it in place, or start an alternative with design_branch_create.');
+  // The same for a Mac theme, loaded or only indexed (FileEntry.macTheme).
+  if (intent === 'edit' && bound.some((id) => Boolean(ctx.app.rooms.peek(id)?.doc.meta.get('macTheme') ?? ctx.app.storage.get(id)?.macTheme))) throw new Error('This run was asked to change a Mac theme, which lives in one file with its branches. file_create is refused: change it in place, or start an alternative with design_branch_create.');
   const suffix = name?.match(/ · Omarchy (mobile )?theme$/);
   if (suffix) throw new Error('Theme files are made with omarchy_theme_create, which reopens the theme\'s own project instead of making another copy. Call omarchy_theme_projects to find it, or omarchy_theme_create with new_project: true for a separate new theme the person asked for.');
+  if (name && / · Mac theme$/i.test(name.trim())) throw new Error('Mac theme files are made with mac_theme_create, which reopens the theme\'s own project instead of making another copy: call it with the theme\'s file_id or name. For an alternative inside it, design_branch_create; mac_theme_create with new_project: true only for a separate new Mac theme the person asked for.');
 }
 
 /** A kind of theme the dedicated creation tools make, for themeCreateGuard. */

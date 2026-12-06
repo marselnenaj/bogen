@@ -3,7 +3,9 @@ import { z } from 'zod';
 import { isRunnerId, RUNNER_IDS, MAX_PARALLEL_RUNS } from '@bogen/core';
 import { paletteTokens, type OmarchyTheme } from '../omarchy.ts';
 import { EFFORT_ID, MODEL_ID, CLI_DEFAULT } from '../run-settings.ts';
+import { macThemeRoutes } from './mac-routes.ts';
 import { omarchyThemeRoutes } from './omarchy-routes.ts';
+import { platformInfo } from '../kind-host.ts';
 import { RunTraces } from '../run-trace.ts';
 import { HttpError } from '../util.ts';
 import type { BogenServer } from './server.ts';
@@ -340,6 +342,13 @@ export async function agentRoutes(app: BogenServer, req: IncomingMessage, res: S
     return true;
   }
 
+  // Which kinds of project and which theme section belong to this computer: names an operating system, nothing more.
+  if (a === 'platform' && !b && method === 'GET') {
+    send(res, 200, platformInfo(app));
+    return true;
+  }
+
+  if (a === 'mac') return macThemeRoutes(app, req, res, parts, tools);
   if (a === 'omarchy' && b !== 'palette') return omarchyThemeRoutes(app, req, res, parts, tools);
 
   if (a === 'omarchy' && b === 'palette') {

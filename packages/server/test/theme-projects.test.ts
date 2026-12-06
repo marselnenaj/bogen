@@ -208,7 +208,10 @@ describe('theme projects: one file per logical theme', () => {
     expect(status).toBe(200);
     expect(h.server.rooms.loaded()).toHaveLength(0);
     expect(h.server.storage.get(legacy)!.theme).toMatchObject({ name: 'Gruvbox Custom', from: 'gruvbox' });
-    expect(body).toMatchObject({ onOmarchy: true, host: 'desktop', current: 'forest-dusk' });
+    // The fixture has themes on disk; only Linux is an Omarchy host. On macOS the projects stay available
+    // for design/export, while installed starting themes remain hidden.
+    const hasOmarchyHost = process.platform === 'linux';
+    expect(body).toMatchObject({ onOmarchy: hasOmarchyHost, host: 'desktop', current: 'forest-dusk' });
     const byName = (n: string) => body.projects.filter((p: any) => p.name === n);
     expect(byName('Gruvbox Custom')).toHaveLength(3);
     expect(byName('Gruvbox Custom').every((p: any) => p.status === 'draft' && p.branch.current === 'main' && p.group)).toBe(true);
@@ -217,9 +220,13 @@ describe('theme projects: one file per logical theme', () => {
     const group = body.groups.find((g: any) => g.label.startsWith('Gruvbox Custom'));
     expect(group.file_ids.sort()).toEqual(byName('Gruvbox Custom').map((p: any) => p.file_id).sort());
     expect(body.groups.some((g: any) => g.file_ids.includes(byName('Forest Dusk')[0].file_id))).toBe(false);
-    const installed = body.installed.find((t: any) => t.name === 'forest-dusk');
-    expect(installed.project_file_ids).toEqual([byName('Forest Dusk')[0].file_id]);
-    expect(body.installed.find((t: any) => t.name === 'gruvbox').project_file_ids).toHaveLength(3);
+    if (hasOmarchyHost) {
+      const installed = body.installed.find((t: any) => t.name === 'forest-dusk');
+      expect(installed.project_file_ids).toEqual([byName('Forest Dusk')[0].file_id]);
+      expect(body.installed.find((t: any) => t.name === 'gruvbox').project_file_ids).toHaveLength(3);
+    } else {
+      expect(body.installed).toEqual([]);
+    }
 
     const agent = await connectAgent(h.base, 'claude');
     const listed = await call(agent, 'omarchy_theme_projects', {});

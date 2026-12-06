@@ -139,9 +139,9 @@ request pays for that on every turn, and some stop at a number of tools. Pick a 
 
 | Mode | Tools | `tools/list` response |
 | --- | --- | --- |
-| `full` (the default for outside clients) | One per tool, 236, with every description. | about 346 KB |
+| `full` (the default for outside clients) | One per tool, 237, with every description. | about 345 KB |
 | `compact` | One per tool, each description its first sentence, arguments without descriptions, and annotations equal to MCP's defaults left out. | about 148 KB |
-| `grouped` | 19 area tools, such as `edit`, `brand` or `checks`. Each takes `operation`, a tool's name, and `arguments`, that tool's own arguments. Its description lists the area's tools with their required arguments, split into read-only, writes and destructive. | about 20 KB |
+| `grouped` | 20 area tools, such as `edit`, `brand` or `checks`. Each takes `operation`, a tool's name, and `arguments`, that tool's own arguments. Its description lists the area's tools with their required arguments, split into read-only, writes and destructive. | about 20 KB |
 
 Sizes are of this version, measured by `packages/server/test/tool-modes.test.ts`. Nothing is taken
 away: in `compact` and `grouped` there is also a `schema` tool that answers any tool's whole schema,

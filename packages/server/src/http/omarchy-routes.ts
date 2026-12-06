@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { currentBranchId, MAIN_BRANCH } from '@bogen/core';
 import {
   addThemeDisplays, assignDisplayArtwork, barFonts, detectDisplays, displayChoices, displayRuntime, themeDisplays, wallpaperStates,
-  adoptTheme, applyState, assertFileInstallable, collectionAvailable, currentThemeName, isThemeCandidate, applyTheme, createThemeFile, hostTarget, isThemeChoice, mobilePackage, projectStatus, exportTheme, installTheme, listThemes, onOmarchy, screenSizes, setThemeMeta, tarGz, themeEnv, themeInfo, themeMeta, undoApply, writeThemeTo,
+  adoptTheme, applyState, assertFileInstallable, collectionAvailable, currentThemeName, isThemeCandidate, applyTheme, createThemeFile, hostTarget, installsHere, isThemeChoice, mobilePackage, projectStatus, exportTheme, installTheme, listThemes, onOmarchy, screenSizes, setThemeMeta, tarGz, themeDevices, themeEnv, themeInfo, themeMeta, undoApply, writeThemeTo,
 } from '../omarchy-themes.ts';
 import { collectionEntries, collectionThumb } from '../omarchy-collection.ts';
 import { auditFiles, auditFolders, currentRuntime } from '../omarchy-theme-audit.ts';
@@ -14,6 +14,7 @@ import { themeProjects } from '../theme-projects.ts';
 import { HttpError } from '../util.ts';
 import type { RouteTools } from './agent-routes.ts';
 import type { BogenServer } from './server.ts';
+import { refuseForeignThemeCreation } from '../kind-host.ts';
 
 const Id = z.string().regex(/^[0-9a-zA-Z_-]{1,64}$/);
 const ThemeName = z.string().trim().min(1).max(64);
@@ -69,7 +70,8 @@ export async function omarchyThemeRoutes(app: BogenServer, req: IncomingMessage,
     here();
     if (method === 'GET') {
       const on = onOmarchy(env);
-      send(res, 200, { onOmarchy: on, host: hostTarget(env), themes: on ? listThemes(env) : [], apply: applyState(env), screens: on ? await screenSizes() : [] });
+      // Designing and exporting a theme works anywhere; installing and applying only on Omarchy itself.
+      send(res, 200, { onOmarchy: on, host: hostTarget(env), installsHere: installsHere(env), devices: themeDevices(app), themes: on ? listThemes(env) : [], apply: applyState(env), screens: on ? await screenSizes() : [] });
       return true;
     }
     if (method === 'POST') {
@@ -79,7 +81,7 @@ export async function omarchyThemeRoutes(app: BogenServer, req: IncomingMessage,
       const out = await createThemeFile(app, env, {
         ...(body.from ? { from: body.from } : {}), ...(body.name ? { name: body.name } : {}), ...(body.target ? { target: body.target } : {}), ...(body.profile ? { profile: body.profile } : {}),
         ...(body.file_id ? { fileId: body.file_id } : {}), ...(body.preset && !body.file_id ? { preset: body.preset } : {}),
-        newProject: body.new_project === true || body.copy === true, origin: 'bogen:omarchy-theme',
+        newProject: body.new_project === true || body.copy === true, beforeCreate: () => refuseForeignThemeCreation(app, 'omarchy-theme'), origin: 'bogen:omarchy-theme',
       });
       // Several files could be the one meant: nothing was made, and the person picks.
       if (isThemeChoice(out)) send(res, 409, { needs_choice: true, choose: out.candidates, message: out.message, next: out.next });
@@ -103,7 +105,9 @@ export async function omarchyThemeRoutes(app: BogenServer, req: IncomingMessage,
         ...projects.filter((p) => p.target === host && p.slug !== t.name && p.from === t.name),
       ].map((p) => p.file_id),
     })) : [];
-    send(res, 200, { onOmarchy: on, host, apply: applyState(env), current: currentThemeName(env), screens: on ? await screenSizes() : [], projects, groups, installed });
+    // installsHere and devices: on a computer that cannot run Omarchy (a Mac) a theme is designed here and installed on
+    // one of the person's Omarchy devices, never here.
+    send(res, 200, { onOmarchy: on, host, installsHere: installsHere(env), devices: themeDevices(app), apply: applyState(env), current: currentThemeName(env), screens: on ? await screenSizes() : [], projects, groups, installed });
     return true;
   }
 

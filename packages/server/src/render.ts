@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { exportDocument, fontLinks, googleFontsHrefs, hostedFamilies, RESET_CSS, rulesCss, tokensCss, type BogenDoc, type BogenNode } from '@bogen/core';
 import { PDFDocument } from 'pdf-lib';
 import type { Browser, HTTPRequest, Page } from 'puppeteer-core';
+import { trackChild, untrackChild } from './child-registry.ts';
 import { firstFamily } from './fonts.ts';
 import { parseRange } from './http/assets.ts';
 import { EgressProxy, egressArgs } from './egress-proxy.ts';
@@ -280,6 +281,10 @@ export class Renderer {
           ...(process.env.BOGEN_NO_SANDBOX === '1' ? ['--no-sandbox'] : []),
         ],
       });
+      // puppeteer starts the browser in a process group of its own; a supervisor must know it to end it if we die.
+      const pid = browser.process()?.pid;
+      trackChild(pid, 'render-browser');
+      browser.process()?.once('exit', () => untrackChild(pid));
       browser.once('disconnected', () => {
         this.browser = null;
       });

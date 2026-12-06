@@ -107,7 +107,7 @@ try {
  await post('/api/files',{name:'Second fixture'});
  const room=await pc.rooms.get(id);const p=room.doc.getPages()[0]!.id;let textId='';
  room.doc.transact(()=>{const b=room.doc.insert(p,{type:'frame',name:'Phone screen',artboard:true,style:{position:'absolute',left:'0px',top:'0px',width:'393px',height:'852px',backgroundColor:'#f4f2ec'}});textId=room.doc.insert(b,{type:'text',name:'Headline',text:'Original heading',style:{position:'absolute',left:'28px',top:'60px',width:'330px',height:'100px',fontSize:'32px',color:'#172126'}});});
- browser=await puppeteer.launch({executablePath:'/home/designer/.local/bin/secure-chromium',pipe:true,headless:true,args:[`--secure-local-port=${serve.port}`,`--secure-local-port=${pc.port}`,`--ignore-certificate-errors-spki-list=${tls.spki}`]});
+ browser=await puppeteer.launch({executablePath:process.env.BOGEN_BROWSER ?? (process.env.HOME + '/.local/bin/secure-chromium'),pipe:true,headless:true,args:[`--secure-local-port=${serve.port}`,`--secure-local-port=${pc.port}`,`--ignore-certificate-errors-spki-list=${tls.spki}`]});
  const page=await browser.newPage();await page.setViewport({width:390,height:844,deviceScaleFactor:1,isMobile:true,hasTouch:true});
  await page.evaluateOnNewDocument('window.__name=(f)=>f;localStorage.setItem("bogen-language","en");');
  const errors:string[]=[];page.on('pageerror',e=>errors.push(String(e)));const ws:string[]=[];

@@ -86,8 +86,8 @@ export async function prepareRunIntent(app: BogenServer, req: RunRequest): Promi
   // A comment thread is its own conversation: the next @-mention in it continues the same draft.
   const conversation = req.conversationId ?? (req.threadId ? `thread:${req.threadId}` : undefined);
   // A theme is one file with its branches: a redo of it is a branch of the whole design (palette, records, layers),
-  // never a copy of artboards that shares the palette with the original (design-branches.ts).
-  if (doc.meta.get('omarchyTheme')) {
+  // never a copy of artboards that shares the palette with the original (design-branches.ts). Mac themes alike.
+  if (doc.meta.get('omarchyTheme') || doc.meta.get('macTheme')) {
     const continued = conversation ? listDesignBranches(doc).filter((b) => b.status === 'open' && b.conversation === conversation).at(-1) : undefined;
     if (continued) {
       if (currentBranchId(doc) !== continued.id) {

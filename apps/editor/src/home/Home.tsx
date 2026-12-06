@@ -8,6 +8,7 @@ import { BrandsSection } from './BrandsSection.tsx';
 import { Composer } from './Composer.tsx';
 import { brandApi, type BrandListItem } from '../lib/brand-api.ts';
 import { ExamplesSection } from './ExamplesSection.tsx';
+import { MacThemesSection } from './MacThemesSection.tsx';
 import { OmarchyThemesSection } from './OmarchyThemesSection.tsx';
 import { ThemePresetItem } from './ThemePresetItem.tsx';
 import '../styles/theme-library.css';
@@ -21,8 +22,9 @@ import { useSettings } from '../state/settings.ts';
 import { IconButton, Popover, Segmented, SelectField } from '../ui/controls.tsx';
 import { SettingsDialog } from '../panels/SettingsDialog.tsx';
 import { ExtensionApproval } from '../panels/BrowserExtension.tsx';
-import type { ProjectType } from '@bogen/core';
+import { usableScope, type ProjectType } from '@bogen/core';
 import { emptyKindTitle, filesOfKind, KindList, oneOf, platformLabel, ProjectMenu, ScopeLine, type KindScope } from './ProjectFilters.tsx';
+import { useKindPlatform } from '../lib/kind-platform.ts';
 import { ui } from '../state/ui.ts';
 import { t } from '../i18n/store.ts';
 import { useT } from '../i18n/react.ts';
@@ -124,7 +126,7 @@ interface FileProps {
 }
 
 /** A theme project in the file grid: marked as one, with its branches, so that a theme reads as one project. */
-function FileThemeLine({ theme, kept, badge }: { theme: NonNullable<FileEntry['theme']>; kept?: FileEntry[]; /** Only when the card does not already say its kind. */ badge: boolean }) {
+function FileThemeLine({ theme, kept, badge }: { theme: Pick<NonNullable<FileEntry['theme']>, 'branch' | 'branchName' | 'branches'>; kept?: FileEntry[]; /** Only when the card does not already say its kind. */ badge: boolean }) {
   const t = useT();
   const n = theme.branches.filter((b) => b.id !== 'main').length;
   const on = theme.branch && theme.branch !== 'main' ? theme.branchName ?? theme.branch : null;
@@ -200,6 +202,8 @@ function FileItem({ file, view, selected, selecting, folders, onChanged, onSelec
         {file.lastEdit ? file.lastEdit.locations[0] ? <a className="file-recent" translate="no" href={editLink(file.id, file.lastEdit.locations[0])} data-title-if-cut="" onPointerDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()} data-testid="file-recent">{locationName(file.lastEdit.locations[0])}</a> : <span className="file-recent" data-title-if-cut="" data-testid="file-recent">{file.lastEdit.summary}</span> : null}
         {kind ? <span className="file-kind" data-testid="file-kind" title={file.project?.source === 'person' ? t('You set this') : t('Read from the file')}>{kind}</span> : null}
         {file.theme ? <FileThemeLine theme={file.theme} badge={!kind} {...(file.keptCopies ? { kept: file.keptCopies } : {})} /> : null}
+        {/* A Mac theme's branches, the same way; its card already says it is a Mac theme, so no badge. */}
+        {!file.theme && file.macTheme ? <FileThemeLine theme={file.macTheme} badge={false} /> : null}
         {view === 'list' ? <span className="file-folder" dir="auto">{file.folder ?? ''}</span> : null}
         <button ref={menuRef} type="button" className="icon-btn file-more" title={t('More')} aria-label={t('More for {name}', { name: file.name })} onClick={() => setMenu(!menu)} data-testid="file-menu"><MoreHorizontal size={14} /></button>
       </div>
@@ -477,8 +481,11 @@ export function Home({ place = 'files' }: { /** Files is Home as it was; Brands 
   const tree = useMemo(() => folderTree(folders, listed ?? []), [folders, listed]);
   // Folder and search first, then the kind: the kinds list counts what the folder and search leave.
   const inFolder = useMemo(() => filesIn(listed ?? [], prefs.folder, query), [listed, prefs.folder, query]);
-  const scope: KindScope = { kind: prefs.kind ?? null, platform: prefs.platform ?? null };
-  const visible = useMemo(() => sortFiles(filesOfKind(inFolder, scope), prefs.sort), [inFolder, prefs.kind, prefs.platform, prefs.sort]);
+  // This computer's kinds (a Mac's, Omarchy's): a remembered filter by a kind of another system with no files left
+  // falls back to all kinds.
+  const kinds = useKindPlatform();
+  const scope: KindScope = usableScope(kinds, { kind: prefs.kind ?? null, platform: prefs.platform ?? null }, (kind) => filesOfKind(inFolder, { kind, platform: null }).length);
+  const visible = useMemo(() => sortFiles(filesOfKind(inFolder, scope), prefs.sort), [inFolder, scope.kind, scope.platform, prefs.sort]);
   /** A folder, a kind or a search is chosen: the files are what the person is looking for. */
   const narrowed = prefs.folder !== null || Boolean(scope.kind) || Boolean(query.trim());
   // Presets remain available in folders that contain theme projects, even with All kinds selected.
@@ -670,7 +677,7 @@ export function Home({ place = 'files' }: { /** Files is Home as it was; Brands 
             ) : null}
           </div>
           <div className="home-side-head home-kinds-head"><span className="panel-title">{t('Kinds')}</span></div>
-          <KindList files={inFolder} scope={scope} presets={availablePresets} query={query} themeFolder={themeFolder} onScope={(s) => { setPref({ kind: s.kind, platform: s.platform }); setSelection([]); }} />
+          <KindList files={inFolder} scope={scope} platform={kinds} presets={availablePresets} query={query} themeFolder={themeFolder} onScope={(s) => { setPref({ kind: s.kind, platform: s.platform }); setSelection([]); }} />
           </> : null}
         </nav>
         <main className="home-body">
@@ -690,7 +697,10 @@ export function Home({ place = 'files' }: { /** Files is Home as it was; Brands 
           {!error && listed && !narrowed && listed.length > 6 ? <RecentFiles files={listed} /> : null}
           {!error && files && !narrowed ? <ExamplesSection fileCount={listed?.length ?? 0} /> : null}
           {!error && files && !narrowed ? <BrandsSection /> : null}
-          {!error && files && showThemes && !themeGrid ? <OmarchyThemesSection folder={prefs.folder} query={query} platform={null} /> : null}
+          {/* The theme this computer makes: a Mac theme on a Mac, an Omarchy theme on Omarchy (lib/kind-platform.ts). A Mac
+              offers no Omarchy theme; synced Omarchy files stay in the file list. */}
+          {!error && files && !narrowed && kinds.themes === 'mac-theme' ? <MacThemesSection /> : null}
+          {!error && files && showThemes && !themeGrid && (kinds.host === 'omarchy' || kinds.host === 'other') ? <OmarchyThemesSection folder={prefs.folder} query={query} platform={null} /> : null}
           <section className="home-files" aria-labelledby="home-files-title">
           <h2 className="visually-hidden" id="home-files-title">{t('All files')}</h2>
           <div className="home-tools">
@@ -739,7 +749,10 @@ export function Home({ place = 'files' }: { /** Files is Home as it was; Brands 
                 <div className="empty-title">{emptyKindTitle(scope.kind, scope.platform)}</div>
                 <div className="empty-hint">{scope.kind === 'brand'
                   ? t('Design files you mark as Brand system with More, Kind and platforms show here. Brands made with Bogen\'s brand tools are records of their own: they are in Brands below.')
-                  : t('A file counts once you set its kind with More, Kind and platforms, or when it records it itself, as an Omarchy theme or a web page does.')}</div>
+                  : kinds.host === 'macos'
+                    ? t('A file counts once you set its kind with More, Kind and platforms, or when it records it itself, as a Mac theme or a web page does.')
+                    : kinds.host === 'unknown' || kinds.host === 'windows' ? null
+                      : t('A file counts once you set its kind with More, Kind and platforms, or when it records it itself, as an Omarchy theme or a web page does.')}</div>
                 <button type="button" className="btn" onClick={() => setPref({ kind: null, platform: null })}>{t('Show all kinds')}</button>
               </div>
             ) : query ? (
@@ -755,7 +768,10 @@ export function Home({ place = 'files' }: { /** Files is Home as it was; Brands 
               : <FileItem key={item.id} file={item.file} view={prefs.view} selected={selection.includes(item.id)} selecting={selecting} folders={folders} onChanged={load} onSelect={select} onDragStart={onDragStart} stored={stored.get(item.id)} away={away} />)}
           </div>
           </section>
-          {!error && files && themeGrid ? <OmarchyThemesSection folder={prefs.folder} query={query} platform={scope.platform} /> : null}
+          {/* Narrowed to themes or brand systems, their own galleries follow the files: installed themes, and the brands
+              made with Bogen's brand tools, which are records of their own and not in the file list. */}
+          {!error && files && narrowed && scope.kind === 'mac-theme' && kinds.themes === 'mac-theme' ? <MacThemesSection /> : null}
+          {!error && files && themeGrid && (kinds.host === 'omarchy' || kinds.host === 'other') ? <OmarchyThemesSection folder={prefs.folder} query={query} platform={scope.platform} /> : null}
           {/* Narrowed to brand systems, the records follow the files. Theme starts stay above the file list. */}
           {!error && files && narrowed && scope.kind === 'brand' ? <BrandsSection /> : null}
           </>}

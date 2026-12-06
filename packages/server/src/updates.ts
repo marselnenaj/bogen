@@ -235,7 +235,15 @@ export type Installation =
   | { kind: 'npm'; prefix: string; dir: string }
   | { kind: 'system'; prefix: string; dir: string }
   | { kind: 'checkout'; dir: string }
+  /** Inside a macOS app bundle (`Bogen.app/Contents/Resources/...`). Only the app's own signed updater replaces it. */
+  | { kind: 'app'; bundle: string; dir: string }
   | { kind: 'other'; dir: string };
+
+/** The `.app` folder a path lies in, when it lies inside a bundle's `Contents/Resources`. */
+export function appBundleOf(path: string): string | null {
+  const m = /^(.*?\.app)\/Contents\/Resources\//.exec(path);
+  return m ? m[1]! : null;
+}
 
 function writable(path: string): boolean {
   try {
@@ -252,6 +260,8 @@ function writable(path: string): boolean {
  * system package (the Arch PKGBUILD) does the same under a prefix only root can write.
  */
 export function installation(from = fileURLToPath(import.meta.url)): Installation {
+  const bundle = appBundleOf(from);
+  if (bundle) return { kind: 'app', bundle, dir: dirname(dirname(from)) };
   const pkg = dirname(dirname(from));
   const modules = dirname(pkg);
   if (basename(pkg) === PACKAGE && basename(modules) === 'node_modules' && basename(dirname(modules)) === 'lib') {
@@ -269,6 +279,7 @@ export function howToUpdate(install: Installation): string {
     case 'npm': return 'bogen update apply';
     case 'system': return 'your package manager, the way this package was installed';
     case 'checkout': return 'git pull && npm install && npm run build, in the checkout';
+    case 'app': return 'Check for Updates… in the Bogen menu of the app';
     default: return 'bogen peer deploy from a device with the new build, or install it the way this one was installed';
   }
 }
@@ -299,7 +310,8 @@ export async function applyUpdate(options: ApplyOptions): Promise<ApplyResult> {
   const current = options.current ?? VERSION;
   const install = options.install;
   if (install.kind !== 'npm') {
-    throw new Error(install.kind === 'system' ? `This Bogen was installed by a system package under ${install.prefix}. Update it with ${howToUpdate(install)}.`
+    throw new Error(install.kind === 'app' ? `This Bogen is part of ${install.bundle}, a signed app that only its own updater replaces. Use Check for Updates… in the Bogen menu; bogen update never changes an app bundle.`
+      : install.kind === 'system' ?`This Bogen was installed by a system package under ${install.prefix}. Update it with ${howToUpdate(install)}.`
       : install.kind === 'checkout' ? `This Bogen runs from the checkout in ${install.dir}. Update it there with: git pull && npm install && npm run build.`
         : `This Bogen was not installed with npm (${install.dir}), so bogen update cannot replace it.`);
   }

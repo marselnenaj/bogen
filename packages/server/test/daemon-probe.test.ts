@@ -2,7 +2,23 @@ import { existsSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { probe, probeState, userBusEnv } from '../src/daemon.ts';
+import { macAppLaunch, probe, probeState, userBusEnv } from '../src/daemon.ts';
+import { selfCommand } from '../src/install.ts';
+
+describe('starting the server on a Mac with Bogen.app', () => {
+  it('opens the app in the background instead of a detached server, only on macOS and for a plain bundle id', () => {
+    expect(macAppLaunch({ BOGEN_MACOS_APP_ID: 'dev.bogen.app' }, 'darwin')).toEqual({ command: '/usr/bin/open', args: ['-g', '-j', '-b', 'dev.bogen.app'] });
+    expect(macAppLaunch({ BOGEN_MACOS_APP_ID: 'dev.bogen.app' }, 'linux')).toBeNull();
+    expect(macAppLaunch({}, 'darwin')).toBeNull();
+    expect(macAppLaunch({ BOGEN_MACOS_APP_ID: '-a Terminal' }, 'darwin')).toBeNull();
+    expect(macAppLaunch({ BOGEN_MACOS_APP_ID: 'dev.bogen.app;rm' }, 'darwin')).toBeNull();
+  });
+
+  it('writes the app launcher into MCP client configs, never a Node binary inside the bundle', () => {
+    expect(selfCommand(undefined, { BOGEN_SELF_COMMAND: '/Applications/Bogen.app/Contents/Resources/bin/bogen' })).toEqual({ command: '/Applications/Bogen.app/Contents/Resources/bin/bogen', args: ['mcp'] });
+    expect(selfCommand(undefined, { BOGEN_SELF_COMMAND: 'relative/bogen' }).command).not.toBe('relative/bogen');
+  });
+});
 
 const servers: Server[] = [];
 

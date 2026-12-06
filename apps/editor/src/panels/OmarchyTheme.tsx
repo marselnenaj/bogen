@@ -80,7 +80,13 @@ export function OmarchyThemeBanner() {
     );
   }
   if (!info) return null;
-  const what = info.target === 'mobile' ? (info.profile?.device ? t('Mobile theme for {device}', { device: info.profile.device }) : t('Mobile theme for a phone')) : t('Omarchy theme');
+  // On a computer that cannot run Omarchy (a Mac) the banner names the platform, so the file is not taken for a Mac theme.
+  const remote = info.installsHere === false;
+  const what = info.target === 'mobile'
+    ? (remote
+      ? (info.profile?.device ? t('Omarchy Mobile theme for {device}', { device: info.profile.device }) : t('Omarchy Mobile theme for a phone'))
+      : (info.profile?.device ? t('Mobile theme for {device}', { device: info.profile.device }) : t('Mobile theme for a phone')))
+    : remote ? t('Omarchy theme for Omarchy Linux') : t('Omarchy theme');
   return (
     <div className="banner banner-info omarchy-banner" role="status" data-testid="omarchy-theme-banner" data-target={info.target}>
       <Palette size={13} />
@@ -296,7 +302,22 @@ function Body() {
             <div className="settings-hint">{t.rich('To share it, push that repository as {repo}. Others install it with {command} and its URL.', { repo: <code>omarchy-{slug}-theme</code>, command: <code>omarchy theme install</code> })}</div>
           </section>
 
-          {!here ? (
+          {info.installsHere === false ? (
+            // A computer that cannot run Omarchy (a Mac): explicit remote targets, never Install or Apply here.
+            <section className="omarchy-section" data-testid="omarchy-remote">
+              <div className="settings-name">{mobile ? t('Install it on the phone') : t('On an Omarchy device')}</div>
+              <div className="settings-hint">
+                {mobile
+                  ? t.rich('This computer does not run Omarchy, so nothing is installed here. Export the package above, copy it to the phone, then run {dryRun}, {install} and {apply} there.', { dryRun: <code>./install.sh --dry-run</code>, install: <code>./install.sh</code>, apply: <code>./install.sh --apply</code> })
+                  : t('This computer does not run Omarchy, so the theme is not installed or applied here. Export it above, or open this file in Bogen on an Omarchy device and use Install and Apply there.')}
+              </div>
+              {info.devices?.length ? (
+                <ul className="omarchy-devices" data-testid="omarchy-devices">
+                  {info.devices.map((d) => <li key={d.id} dir="auto">{d.state === 'connected' ? t('{device}: connected, the file is synced there', { device: d.name }) : t('{device}: offline, the file syncs when it is back', { device: d.name })}</li>)}
+                </ul>
+              ) : <div className="settings-hint">{t('No paired device yet. Pair one under Devices to have this file sync to it over Tailscale.')}</div>}
+            </section>
+          ) : !here ? (
             <section className="omarchy-section" data-testid="omarchy-theme-elsewhere">
               <div className="settings-name">{mobile ? t('Install it on the phone') : t('Not for this device')}</div>
               <div className="settings-hint">
@@ -306,7 +327,7 @@ function Body() {
               </div>
             </section>
           ) : null}
-          {here ? <section className="omarchy-section">
+          {here && info.installsHere !== false ? <section className="omarchy-section">
             <div className="settings-name">{t('On this computer')}</div>
             <div className="omarchy-actions">
               <button type="button" className="btn" disabled={busy !== null || !slug} data-testid="omarchy-install" onClick={() => (info.installed ? setConfirm(true) : void install(false))}>

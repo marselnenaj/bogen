@@ -7,7 +7,7 @@ import {
   BORDER_DEFAULTS, colorsToml, cssToHypr, hyprToCss, iconsThemeFor, keyForToken, PALETTE_KEYS, parseColorsToml, resolvePalette, themeFromTokens, themeSlug, themeTokens, tokenForKey, validThemeName,
 } from '../src/omarchy-theme.ts';
 import { gitInit } from '../src/git-mirror.ts';
-import { imageSize, installTheme, tarGz, themeEnv, type ThemeEnv, type ThemeExport } from '../src/omarchy-themes.ts';
+import { applyTheme, imageSize, installsHere, installTheme, onOmarchy, tarGz, themeEnv, undoApply, type ThemeEnv, type ThemeExport } from '../src/omarchy-themes.ts';
 import { themeBoards } from '../src/templates/omarchy-theme.ts';
 import { findBrowser } from '../src/render.ts';
 import { call, callRaw, connectAgent, pngStats, startServer, type Harness } from './helpers.ts';
@@ -486,6 +486,22 @@ describe('Omarchy theme files', () => {
       await expect(installTheme(env, theme('linked'))).rejects.toThrow(/link/);
       await expect(installTheme(env, theme('linked'), { overwrite: true })).rejects.toThrow(/link/);
       expect(readdirSync(elsewhere)).toEqual([]);
+    });
+
+    it('never installs or applies on a Mac, which designs and exports themes for Omarchy devices instead', async () => {
+      writeFileSync(log, '');
+      const mac: ThemeEnv = { home, omarchyPath, bin: 'omarchy', stateFile: join(root, 'state-mac.json'), omamobilePath: join(root, 'no-omamobile'), platform: 'darwin' };
+      const theme: ThemeExport = { name: 'macmade', slug: 'macmade', mode: 'dark', target: 'desktop', manifest: {} as ThemeExport['manifest'], files: [{ path: 'colors.toml', bytes: new TextEncoder().encode('x') }], generated: [], problems: [], notes: [] };
+      expect(installsHere(mac)).toBe(false);
+      expect(onOmarchy(mac)).toBe(false);
+      await expect(installTheme(mac, theme)).rejects.toThrow(/does not run Omarchy/);
+      await expect(applyTheme(mac, 'catppuccin')).rejects.toThrow(/does not run Omarchy/);
+      await expect(undoApply(mac)).rejects.toThrow(/does not run Omarchy/);
+      expect(existsSync(join(userThemes(), 'macmade'))).toBe(false);
+      expect(existsSync(join(root, 'state-mac.json'))).toBe(false);
+      expect(readFileSync(log, 'utf8')).toBe('');
+      // On Linux the same server says it installs here, and lists paired devices as remote targets (none in this test).
+      expect((await api('/api/omarchy/themes')).body).toMatchObject({ installsHere: true, devices: [] });
     });
 
     it('applies only on request, with the stand-in, and undo goes back to the theme before', async () => {

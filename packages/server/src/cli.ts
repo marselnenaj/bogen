@@ -113,6 +113,8 @@ async function serve(values: { port?: string; host?: string; token?: string; dev
     fail(errorMessage(e));
   }
   const { BogenServer } = await import('./http/server.ts');
+  const { configureChildRegistry, instanceFromEnv } = await import('./child-registry.ts');
+  configureChildRegistry(join(home, 'children.json'), instanceFromEnv());
   const allowedOrigins = process.env.BOGEN_ALLOWED_ORIGINS?.split(',').map((s) => s.trim()).filter(Boolean);
   const server = new BogenServer({
     home, host, token, dev: values.dev, allowedOrigins, thumbnails: true, welcome: process.env.BOGEN_WELCOME !== '0',
@@ -141,6 +143,14 @@ async function serve(values: { port?: string; host?: string; token?: string; dev
   };
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
+  // A supervising app (Bogen.app) keeps this pipe open for as long as it lives. When it dies without stopping this
+  // server, the pipe ends, and the server stops instead of living on as an orphan with its Chromium.
+  if (process.env.BOGEN_EXIT_WITH_STDIN === '1') {
+    const parentGone = () => {
+      if (!stopping) stop();
+    };
+    process.stdin.on('end', parentGone).on('close', parentGone).on('error', parentGone).resume();
+  }
 }
 
 function openUrl(url: string): void {

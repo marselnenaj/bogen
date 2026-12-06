@@ -272,6 +272,30 @@ try {
   await shot(blocked, '9-mic-blocked-dark');
   await blocked.close();
 
+  // On a Mac host (Bogen.app's server answers /api/platform with macos): no Omarchy wording, Homebrew's whisper.cpp,
+  // and the microphone is allowed in System Settings.
+  process.env.BOGEN_TRANSCRIBER = 'off';
+  await fetch(`${base}/api/voice/status?fresh=1`);
+  const onMac = (req: HTTPRequest): void => {
+    if (req.url().includes('/api/platform')) return void req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ host: 'macos' }) });
+    noModel(req);
+  };
+  const mac = await open({ intercept: onMac });
+  await until(() => exists(mac, '[data-testid="chat-slot"][data-dock="docked"]'));
+  await mac.click('[data-testid="chat-mic"]');
+  const macSetup = async () => text(mac, '[data-testid="chat-voice-setup"]');
+  check('on a Mac the chat says how to get whisper.cpp with Homebrew', await until(async () => (await macSetup()).includes('brew install whisper-cpp ffmpeg')));
+  check('and says nothing of Voxtype, Omarchy or BOGEN_TRANSCRIBER', !/Voxtype|Omarchy|BOGEN_TRANSCRIBER/.test(await macSetup()), await macSetup());
+  await shot(mac, '9b-no-model-mac-dark');
+  await mac.close();
+  process.env.BOGEN_TRANSCRIBER = transcriber;
+  await fetch(`${base}/api/voice/status?fresh=1`);
+  const macBlocked = await open({ intercept: (req) => (req.url().includes('/api/platform') ? void req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ host: 'macos' }) }) : void req.continue()), before: "navigator.mediaDevices.getUserMedia = () => Promise.reject(Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' }));" });
+  await until(() => exists(macBlocked, '[data-testid="chat-slot"][data-dock="docked"]'));
+  await macBlocked.click('[data-testid="chat-mic"]');
+  check('on a Mac a blocked microphone points to System Settings', await until(async () => (await text(macBlocked, '[data-testid="chat-voice-problem"]')).includes('System Settings')));
+  await macBlocked.close();
+
   // ---------------------------------------------------------------- narrow window, light theme
   const narrow = await open({ width: 860, height: 700 });
   check('in a narrow window the chat opens over the canvas', await until(() => exists(narrow, '[data-testid="chat-slot"][data-dock="drawer"]')));

@@ -189,14 +189,22 @@ describe('update checks against a local release server', () => {
     await expect(applyUpdate({ home, url: releases.url, keys: [], install: { kind: 'npm', prefix: home, dir: home } })).rejects.toThrow(/no release key/);
     expect(installation(join(ROOT, 'packages/server/src/updates.ts'))).toMatchObject({ kind: 'checkout' });
     expect(installation('/opt/node/lib/node_modules/bogen-design/dist/cli.js').kind).toMatch(/npm|system/);
+    // Inside a signed macOS app: the npm updater refuses before it fetches anything, and points at the app's updater.
+    const app = installation('/Applications/Bogen.app/Contents/Resources/server/dist/cli.js');
+    expect(app).toEqual({ kind: 'app', bundle: '/Applications/Bogen.app', dir: '/Applications/Bogen.app/Contents/Resources/server' });
+    await expect(applyUpdate({ home, url: 'http://127.0.0.1:1/never', keys: [key.raw], install: app })).rejects.toThrow(/signed app that only its own updater replaces/);
   });
 
   it('tells the editor and the bar widget through /api/status, and stops when checks are turned off', async () => {
     const own = mkdtempSync(join(tmpdir(), 'bogen-update-status-'));
     releases.publish('99.0.0', key);
     await checkForUpdate({ home: own, url: releases.url });
-    const h = await startServer({}, own);
+    // This fixture's own policy, whatever the machine's (CI sets BOGEN_UPDATE_CHECK=off globally): checks on, source
+    // the local fake release server. updateChecks stays unset, so the server never fetches anything by itself; the
+    // note comes from the check above, on disk.
+    const h = await startServer({ updateEnv: { BOGEN_UPDATE_URL: releases.url } }, own);
     try {
+      expect(h.server.options.updateChecks).toBeUndefined();
       const status = await (await fetch(`${h.base}/api/status`)).json() as { update: { version: string; current: string; how: string } | null };
       expect(status.update).toMatchObject({ version: '99.0.0', current: VERSION });
       expect(status.update!.how).toContain('git pull');

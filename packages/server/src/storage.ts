@@ -11,7 +11,7 @@ export interface FileEntry {
   name: string;
   createdAt: number;
   updatedAt: number;
-  /** Bounded navigation hints, so listing files never opens their documents. */
+  /** Bounded navigation hints; listing files never opens documents. */
   recentEdits?: RecentEdit[];
   thumbnail?: string;
   /** When the name last changed. Device sync merges names by this, apart from content edits. */
@@ -29,6 +29,20 @@ export interface FileEntry {
    * and listing the theme library never load every theme. The identity is main's; a branch only moves `branch*`.
    */
   theme?: ThemeIndex;
+  /** For a Mac theme: its identity and branches, the same way (mac-theme-projects.ts). */
+  macTheme?: MacThemeIndex;
+}
+
+/** The compact record of a Mac theme file in the index (mac-theme-projects.ts keeps it). Identity is main's. */
+export interface MacThemeIndex {
+  name: string;
+  slug: string;
+  /** desktop, app, or both, in that order. */
+  scopes: ('desktop' | 'app')[];
+  project?: string;
+  branch: string;
+  branchName?: string;
+  branches: { id: string; name: string }[];
 }
 
 /** The compact record of a theme file in the index (theme-projects.ts keeps it). */
@@ -102,6 +116,8 @@ interface DocSaves {
   baseBytes: number;
   logBytes: number;
   compactTimer: NodeJS.Timeout | null;
+  /** Counts what is pending being dropped, so that a save that failed before it puts nothing back. */
+  epoch: number;
 }
 
 /** Files under `$BOGEN_HOME`: `files/<id>.ydoc`, `assets/<sha256>.<ext>`, `index.json`, `config.json`. */
@@ -272,7 +288,7 @@ export class Storage {
     return entry;
   }
 
-  update(id: string, patch: Partial<Pick<FileEntry, 'name' | 'updatedAt' | 'thumbnail' | 'nameAt' | 'createdAt' | 'kind' | 'brandId' | 'project' | 'theme' | 'recentEdits'>>): void {
+  update(id: string, patch: Partial<Pick<FileEntry, 'name' | 'updatedAt' | 'thumbnail' | 'nameAt' | 'createdAt' | 'kind' | 'brandId' | 'project' | 'theme' | 'macTheme' | 'recentEdits'>>): void {
     const entry = this.entries.get(id);
     if (!entry) return;
     // Always later than the name it replaces, so that a clock running behind another device's still wins.
@@ -407,7 +423,7 @@ export class Storage {
   private saves(id: string): DocSaves {
     let saves = this.pending.get(id);
     if (!saves) {
-      saves = { timer: null, firstAt: 0, state: null, pending: [], whole: false, baseBytes: 0, logBytes: 0, compactTimer: null };
+      saves = { timer: null, firstAt: 0, state: null, pending: [], whole: false, baseBytes: 0, logBytes: 0, compactTimer: null, epoch: 0 };
       this.pending.set(id, saves);
     }
     return saves;
@@ -443,6 +459,7 @@ export class Storage {
     saves.compactTimer = null;
     saves.pending = [];
     saves.whole = false;
+    saves.epoch++;
   }
 
   /** Runs one write of a file after the ones before it. */
@@ -468,21 +485,44 @@ export class Storage {
       if (whole && saves.state) {
         // The state includes every pending update, so they are dropped here, in the same tick.
         const bytes = saves.state();
+        const { pending: updates, epoch } = saves;
+        // A compaction of a big file leaves its base and log as they were when it fails: nothing to write whole then.
+        const ofWhole = saves.whole || saves.baseBytes < LOG_FROM_BYTES;
         saves.pending = [];
         saves.whole = false;
         if (saves.compactTimer) clearTimeout(saves.compactTimer);
         saves.compactTimer = null;
-        void this.queue(id, () => this.writeWhole(id, bytes)).catch(() => {});
+        void this.queue(id, () => this.writeWhole(id, bytes)).catch(() => this.unsaved(saves, updates, epoch, ofWhole));
       } else if (saves.pending.length) {
-        const records = encodeRecords(saves.pending);
+        const { pending: updates, epoch } = saves;
+        const records = encodeRecords(updates);
         saves.pending = [];
         void this.queue(id, async () => {
-          await appendDurably(this.logPath(id), records);
+          const log = this.logPath(id);
+          const before = await stat(log).then((s) => s.size, () => 0);
+          try {
+            await appendDurably(log, records);
+          } catch (e) {
+            // A record cut short by a full disk would end the log there for good: what is appended later is never read.
+            await truncate(log, before).catch(() => {});
+            throw e;
+          }
           saves.logBytes += records.byteLength;
-        }).catch(() => {});
+        }).catch(() => this.unsaved(saves, updates, epoch, false));
       }
     }
     await this.writes.get(id);
+  }
+
+  /**
+   * A save that failed, such as on a full disk, is not forgotten: its updates go into the next append, or the whole file
+   * is written next when that is what failed. Nothing is tried again before the next edit, unload or stop, so a disk
+   * that stays full costs no more than one attempt per save. A file deleted or replaced meanwhile gets nothing back.
+   */
+  private unsaved(saves: DocSaves, updates: Uint8Array[], epoch: number, ofWhole: boolean): void {
+    if (saves.epoch !== epoch) return;
+    if (ofWhole) saves.whole = true;
+    else saves.pending = [...updates, ...saves.pending];
   }
 
   /** A full save: the new one is durable before it replaces the old, which stays as the backup until the next. */
@@ -502,8 +542,14 @@ export class Storage {
     const log = this.logPath(id);
     const hasLog = await stat(log).then(() => true, () => false);
     // With a log, the old full save is what the log belongs to: keep it until the new one is in place.
-    if (hasLog) await rename(path, this.backupPath(id)).catch((e: NodeJS.ErrnoException) => { if (e.code !== 'ENOENT') throw e; });
-    await rename(tmp, path);
+    try {
+      if (hasLog) await rename(path, this.backupPath(id)).catch((e: NodeJS.ErrnoException) => { if (e.code !== 'ENOENT') throw e; });
+      await rename(tmp, path);
+    } catch (e) {
+      // A rename can fail on a full disk too. The copy would stay behind, as big as the file, each time.
+      await rm(tmp, { force: true });
+      throw e;
+    }
     await rm(log, { force: true });
     const saves = this.saves(id);
     saves.baseBytes = bytes.byteLength;

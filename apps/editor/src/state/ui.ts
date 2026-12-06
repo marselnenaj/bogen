@@ -17,6 +17,8 @@ interface UiState {
   restyleOpen: boolean;
   /** The export, install and apply dialog of an Omarchy theme file. */
   omarchyThemeOpen: boolean;
+  /** The export dialog of a Mac theme file. */
+  macThemeOpen: boolean;
   checksOpen: boolean;
   critiqueOpen: boolean;
   complianceOpen: boolean;
@@ -55,6 +57,7 @@ export const useUi = create<UiState>((set) => ({
   publishDialog: null,
   restyleOpen: false,
   omarchyThemeOpen: false,
+  macThemeOpen: false,
   checksOpen: false,
   critiqueOpen: false,
   complianceOpen: false,
