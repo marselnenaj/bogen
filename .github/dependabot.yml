@@ -1,3 +1,11 @@
+# Dependency updates for the engine. The desktop apps (bogen-desktop) get the engine by copy, so their own Dependabot
+# covers only their build tools and Actions.
+#
+# - Security updates (Dependabot alerts) open at once, grouped, regardless of the rules below.
+# - Version updates come monthly, after a three-day cooldown, minor and patch grouped into one pull request.
+# - @types/node follows the oldest Node the engine supports (engines in package.json), so its majors wait until that
+#   changes; TypeScript majors wait for a deliberate migration.
+# A pull request here also has to regenerate THIRD_PARTY_NOTICES.md (node scripts/gen-third-party-notices.mjs) for CI.
 version: 2
 updates:
   - package-ecosystem: npm
@@ -5,3 +13,25 @@ updates:
     schedule:
       interval: monthly
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 3
+    ignore:
+      - dependency-name: '@types/node'
+        update-types: [version-update:semver-major]
+      - dependency-name: typescript
+        update-types: [version-update:semver-major]
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+      security:
+        applies-to: security-updates
+        patterns: ['*']
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 3
+    groups:
+      actions:
+        patterns: ['*']
