@@ -131,6 +131,7 @@ EOF
                 zsh) hint="echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.zshrc" ;;
                 *) hint="echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.bashrc" ;;
             esac
+            # shellcheck disable=SC2088
             printf '~/.local/bin is not on your PATH. To use bogen from a terminal, run this and open a new one:\n  %s\n' "$hint"
             ;;
     esac

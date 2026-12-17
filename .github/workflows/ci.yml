@@ -59,4 +59,4 @@ jobs:
           echo "BOGEN_BROWSER=$BROWSER" >> "$GITHUB_ENV"
           echo "BOGEN_NO_SANDBOX=1" >> "$GITHUB_ENV"
       - name: Server headless-Chromium tests
-        run: node scripts/ci-server-tests.mjs browser --maxWorkers=4
+        run: node scripts/ci-server-tests.mjs browser --maxWorkers=2
