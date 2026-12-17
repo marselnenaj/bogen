@@ -34,6 +34,7 @@ describe('whole-site capture, fonts and interaction rules', () => {
   let site: Server;
   let other: Server;
   let base: string;
+  let releaseOtherPort: (() => void) | undefined;
   let requests: string[];
   let unusedAsked = false;
 
@@ -80,9 +81,11 @@ describe('whole-site capture, fonts and interaction rules', () => {
     // The site's own port is shared with a port-scoped browser (secure-chromium) by the capture; this second local
     // origin, which only its style sheet comes from, is shared here, as a person would start it with both.
     h.server.renderer.shareLocalPort(otherPort);
+    releaseOtherPort = h.server.renderer.openLocalPort(otherPort);
   }, 60_000);
 
   afterAll(async () => {
+    releaseOtherPort?.();
     await h.cleanup();
     site.close();
     other.close();

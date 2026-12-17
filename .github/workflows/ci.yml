@@ -33,7 +33,7 @@ jobs:
       - name: Core and editor tests
         run: npx vitest run packages/core/test apps/editor/test
       - name: Server non-browser and security tests
-        run: node scripts/ci-server-tests.mjs unit --maxWorkers=4
+        run: node scripts/ci-server-tests.mjs unit --maxWorkers=2
       - name: Pack with locked runtime dependencies
         run: npm run release:npm -- --no-build
 
