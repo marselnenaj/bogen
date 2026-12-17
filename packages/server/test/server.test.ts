@@ -741,27 +741,52 @@ setInterval(() => {}, 1000);
     expect(await rawRequest(h.server.port, 'GET /api/status HTTP/1.1\r\nHost: bogen.example\r\nAuthorization: Bearer sekret-token\r\nConnection: close\r\n\r\n')).toMatch(/^HTTP\/1\.1 200/);
     expect((await fetch(`${h.base}/api/status`, { headers: { authorization: 'Bearer sekret-token', origin: 'https://evil.example' } })).status).toBe(403);
 
+    // Origin and Sec-Fetch checks run before cookie exchange.
+    const crossSiteLogin = await fetch(`${h.base}/?token=sekret-token`, { redirect: 'manual', headers: { 'sec-fetch-site': 'cross-site' } });
+    expect(crossSiteLogin.status).toBe(403);
+    expect(crossSiteLogin.headers.get('set-cookie')).toBeNull();
+    const evilOriginLogin = await fetch(`${h.base}/?token=sekret-token`, { redirect: 'manual', headers: { origin: 'https://evil.example' } });
+    expect(evilOriginLogin.status).toBe(403);
+    expect(evilOriginLogin.headers.get('set-cookie')).toBeNull();
+
     const login = await fetch(`${h.base}/?token=sekret-token`, { redirect: 'manual' });
     expect(login.status).toBe(303);
+    expect(login.headers.get('cache-control')).toBe('no-store');
     const cookie = login.headers.get('set-cookie')!;
+    expect(cookie).toMatch(/^bogen_token=/);
     expect(cookie).toMatch(/HttpOnly/);
+    expect(cookie).toMatch(/SameSite=Strict/);
     expect((await fetch(`${h.base}/api/status`, { headers: { cookie: cookie.split(';')[0]! } })).status).toBe(200);
+
+    // Behind an HTTPS reverse proxy, the cookie uses the __Host- prefix and Secure flag.
+    const httpsLogin = await fetch(`${h.base}/?token=sekret-token`, { redirect: 'manual', headers: { 'x-forwarded-proto': 'https' } });
+    expect(httpsLogin.status).toBe(303);
+    const secureCookie = httpsLogin.headers.get('set-cookie')!;
+    expect(secureCookie).toMatch(/^__Host-bogen_token=/);
+    expect(secureCookie).toMatch(/Secure/);
+    expect(secureCookie).toMatch(/HttpOnly/);
+    expect(secureCookie).toMatch(/SameSite=Strict/);
+    expect(secureCookie).toMatch(/Path=\//);
+    expect((await fetch(`${h.base}/api/status`, { headers: { cookie: secureCookie.split(';')[0]! } })).status).toBe(200);
 
     const agent = await connectAgent(h.base, 'with-token', { authorization: 'Bearer sekret-token' });
     expect(Array.isArray(await call(agent, 'file_list'))).toBe(true);
     await agent.close();
     await expect(connectAgent(h.base, 'without-token')).rejects.toThrow();
 
-    const opened = await new Promise<number>((resolve) => {
-      const ws = new WebSocket(`${h.base.replace('http', 'ws')}/events`);
+    const wsStatus = (url: string, headers?: Record<string, string>) => new Promise<number>((resolve) => {
+      const ws = new WebSocket(url, headers ? { headers } : undefined);
       ws.on('unexpected-response', (_req, res) => resolve(res.statusCode ?? 0));
-      ws.on('open', () => resolve(101));
+      ws.on('open', () => { ws.close(); resolve(101); });
       ws.on('error', () => {});
     });
-    expect(opened).toBe(401);
-    const withToken = new WebSocket(`${h.base.replace('http', 'ws')}/events?token=sekret-token`);
-    await new Promise((resolve) => withToken.once('open', resolve));
-    withToken.close();
+    expect(await wsStatus(`${h.base.replace('http', 'ws')}/events`)).toBe(401);
+    // Query-string tokens are rejected on WebSocket upgrades so secrets do not leak into access logs.
+    expect(await wsStatus(`${h.base.replace('http', 'ws')}/events?token=sekret-token`)).toBe(401);
+    // HttpOnly cookies and Bearer headers authenticate WebSocket upgrades.
+    expect(await wsStatus(`${h.base.replace('http', 'ws')}/events`, { cookie: cookie.split(';')[0]! })).toBe(101);
+    expect(await wsStatus(`${h.base.replace('http', 'ws')}/events`, { cookie: secureCookie.split(';')[0]! })).toBe(101);
+    expect(await wsStatus(`${h.base.replace('http', 'ws')}/events`, { authorization: 'Bearer sekret-token' })).toBe(101);
     await h.cleanup();
   });
 });

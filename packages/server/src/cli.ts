@@ -4,6 +4,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { connectionFromEnv, probe, probeState, startDaemon, stopDaemon, type Connection } from './daemon.ts';
+import { canVerifySocketOwner } from './local-user.ts';
+import { readOrCreateSessionKey } from './session-key.ts';
 import { acquireServeLock, type HeldLock } from './serve-lock.ts';
 import { bogenHome, DEFAULT_PORT, ensurePrivateHome, errorMessage } from './util.ts';
 import { FULL_VERSION, VERSION } from './version.ts';
@@ -96,13 +98,17 @@ function portArg(value: string | undefined): number | undefined {
 
 async function serve(values: { port?: string; host?: string; token?: string; dev?: boolean; tailnet?: boolean; 'insecure-allow-any-host'?: boolean }): Promise<void> {
   const host = values.host ?? '127.0.0.1';
-  const token = values.token ?? process.env.BOGEN_TOKEN;
+  let token = values.token ?? process.env.BOGEN_TOKEN;
   if (!isLoopback(host) && !token) fail('Listening beyond this machine needs a token: pass --token <secret>, or set BOGEN_TOKEN.');
   const home = bogenHome();
   try {
     ensurePrivateHome(home);
   } catch (e) {
     fail(errorMessage(e));
+  }
+  if (!token && isLoopback(host) && !canVerifySocketOwner()) {
+    token = readOrCreateSessionKey(home);
+    process.stderr.write(`bogen: /proc/net/tcp UID verification is unavailable; protecting loopback with per-user 0600 session.key in ${home}\n`);
   }
   const port = portArg(values.port) ?? (Number(process.env.BOGEN_PORT) || DEFAULT_PORT);
   // One server per data folder, before anything of it is read: a second one would lose the first one's edits.

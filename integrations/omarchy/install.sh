@@ -2,10 +2,11 @@
 # Installs the Bogen integration for Omarchy. Safe to run again. Asks nothing,
 # overwrites nothing it did not write without a backup, and `--dry-run` only prints.
 
-set -uo pipefail
+set -euo pipefail
 
 HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd -- "$HERE/../.." && pwd)
+# shellcheck source=./lib.sh
 source "$HERE/lib.sh"
 
 WITH_SERVICE=1 WITH_PLUGIN=1 WITH_HYPR=1 WITH_TAILNET=0
@@ -33,8 +34,8 @@ for tool in jq curl; do
   command -v "$tool" >/dev/null || { say "Missing: $tool" >&2; exit 1; }
 done
 
-((DRY_RUN)) && say "Dry run. Nothing will change."
-((SANDBOX)) && say "HOME is $HOME, not $REAL_HOME: files go there, and the live session is left alone."
+if ((DRY_RUN)); then say "Dry run. Nothing will change."; fi
+if ((SANDBOX)); then say "HOME is $HOME, not $REAL_HOME: files go there, and the live session is left alone."; fi
 
 # ---------------------------------------------------------------- CLI
 
@@ -46,7 +47,7 @@ CLI_JS=${BOGEN_CLI_JS:-}
 if [[ -z $CLI_JS ]]; then
   # A checkout builds into packages/server, and a deployed copy has dist/ right next to integrations/.
   CLI_JS=$REPO/packages/server/dist/cli.js
-  [[ ! -f $CLI_JS && -f $REPO/dist/cli.js ]] && CLI_JS=$REPO/dist/cli.js
+  if [[ ! -f $CLI_JS && -f $REPO/dist/cli.js ]]; then CLI_JS=$REPO/dist/cli.js; fi
 fi
 BOGEN_BIN=""
 if [[ -x $WRAPPER ]] && ! grep -q "$MANAGED" -- "$WRAPPER" 2>/dev/null; then
@@ -97,7 +98,7 @@ if ((WITH_SERVICE)); then
   fi
   unit=$(sed -e "s|@BOGEN_BIN@|$BOGEN_BIN|" -e "s|@BOGEN_ARGS@|$bogen_args|" "$HERE/systemd/bogen.service.in")
   write_file "$UNIT" 644 "$unit"
-  live systemctl --user daemon-reload
+  live systemctl --user daemon-reload || true
   # Someone else answering on the port, a dev server say, is not ours to fight.
   if curl -fsS -m 1 -o /dev/null "$BOGEN_URL/api/status" 2>/dev/null &&
     ! systemctl --user -q is-active "$SERVICE" 2>/dev/null; then
@@ -131,12 +132,12 @@ if [[ -e $DESKTOP_FILE ]] && ! grep -q bogen-launch -- "$DESKTOP_FILE"; then
 fi
 run omarchy webapp install "$DESKTOP_NAME" "$BOGEN_URL" "$HERE/assets/bogen.png" \
   "$BIN_DIR/bogen-launch %f" "$MIME;" || failed "omarchy webapp install"
-((DRY_RUN)) || say "  wrote: $DESKTOP_FILE, $ICON_FILE"
+if ((!DRY_RUN)); then say "  wrote: $DESKTOP_FILE, $ICON_FILE"; fi
 
 step "File type"
 write_file "$MIME_FILE" 644 "$(<"$HERE/mime/bogen.xml")"
-run update-mime-database "$MIME_DIR" >/dev/null 2>&1
-run update-desktop-database "$APPS_DIR" >/dev/null 2>&1
+run update-mime-database "$MIME_DIR" >/dev/null 2>&1 || true
+run update-desktop-database "$APPS_DIR" >/dev/null 2>&1 || true
 current_default=$(xdg-mime query default "$MIME" 2>/dev/null || true)
 if [[ -z $current_default || $current_default == "$DESKTOP_NAME.desktop" ]]; then
   if [[ $current_default != "$DESKTOP_NAME.desktop" ]]; then
@@ -196,11 +197,11 @@ install_plugin_files() {
 
 enable_plugin() {
   local listed attempt
-  live omarchy-shell shell rescanPlugins >/dev/null
+  live omarchy-shell shell rescanPlugins >/dev/null || true
   can_go_live || { live omarchy plugin enable "$PLUGIN_ID"; return 0; }
   for ((attempt = 0; attempt < 40; attempt++)); do
-    listed=$(omarchy-shell shell listPlugins 2>/dev/null | jq -r --arg id "$PLUGIN_ID" '.[] | select(.id == $id) | .enabled')
-    [[ -n $listed ]] && break
+    listed=$(omarchy-shell shell listPlugins 2>/dev/null | jq -r --arg id "$PLUGIN_ID" '.[] | select(.id == $id) | .enabled' || true)
+    if [[ -n $listed ]]; then break; fi
     sleep 0.1
   done
   case $listed in
@@ -215,7 +216,7 @@ enable_plugin() {
 
 if ((WITH_PLUGIN)); then
   step "Bar widget"
-  install_plugin_files && enable_plugin
+  if install_plugin_files; then enable_plugin; fi
 fi
 
 # ---------------------------------------------------------------- Hyprland
@@ -237,7 +238,7 @@ pick_key() {
     spec=${candidate%%:*}
     mask=${candidate#*:} mask=${mask%%:*}
     key=${candidate##*:}
-    [[ $spec == "${TAKEN_SPEC:-}" ]] && continue
+    if [[ $spec == "${TAKEN_SPEC:-}" ]]; then continue; fi
     bind_taken "$mask" "$key" || { printf '%s\n' "$spec"; return 0; }
   done
   return 1
@@ -271,7 +272,7 @@ if ((WITH_HYPR)); then
 
     # Measured against what the compositor reported before we started, and taken
     # back out if our change added an error.
-    errors_before=$(can_go_live && hyprctl configerrors 2>/dev/null)
+    errors_before=$(can_go_live && hyprctl configerrors 2>/dev/null || true)
     write_file "$HYPR_SNIPPET" 644 "$snippet"
     if grep -qF -- "$MARKER_BEGIN" "$HYPR_MAIN"; then
       say "  unchanged: $HYPR_MAIN already loads it"
@@ -290,16 +291,16 @@ LUA
       fi
     fi
 
-    live hyprctl reload >/dev/null
+    live hyprctl reload >/dev/null || true
     if can_go_live; then
       sleep 0.5
-      errors_after=$(hyprctl configerrors 2>/dev/null)
+      errors_after=$(hyprctl configerrors 2>/dev/null || true)
       if [[ $errors_after != "$errors_before" ]]; then
         failed "Hyprland reports new config errors, undoing:"
         printf '%s\n' "$errors_after" >&2
-        strip_hypr_block
+        strip_hypr_block || true
         rm -f "$HYPR_SNIPPET"
-        hyprctl reload >/dev/null
+        hyprctl reload >/dev/null || true
       else
         say "  hyprctl configerrors: nothing new"
       fi
@@ -317,5 +318,5 @@ elif ((FAILURES)); then
 else
   say "Done. Undo with: $HERE/uninstall.sh"
 fi
-[[ -d $BACKUP_DIR ]] && say "Backups: $BACKUP_DIR"
-((FAILURES == 0))
+if [[ -d $BACKUP_DIR ]]; then say "Backups: $BACKUP_DIR"; fi
+exit $((FAILURES == 0 ? 0 : 1))

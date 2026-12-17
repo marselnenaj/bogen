@@ -3,7 +3,7 @@
 # Puts the newest `omarchy capture` screenshot, an image you choose in Omarchy's image
 # picker with --pick, or the image given as an argument, into the Bogen file you are
 # working on.
-set -u
+set -euo pipefail
 
 URL=${BOGEN_URL:-http://127.0.0.1:29990}
 
@@ -15,7 +15,10 @@ fail() {
 }
 
 screenshot_dir() {
-  [[ -f ${XDG_CONFIG_HOME:-$HOME/.config}/user-dirs.dirs ]] && source "${XDG_CONFIG_HOME:-$HOME/.config}/user-dirs.dirs"
+  if [[ -f ${XDG_CONFIG_HOME:-$HOME/.config}/user-dirs.dirs ]]; then
+    # shellcheck source=/dev/null
+    source "${XDG_CONFIG_HOME:-$HOME/.config}/user-dirs.dirs"
+  fi
   printf '%s\n' "${OMARCHY_SCREENSHOT_DIR:-${XDG_PICTURES_DIR:-$HOME/Pictures}}"
 }
 
@@ -31,11 +34,11 @@ if ((pick)); then
   [[ -d $dir ]] || fail "No such folder" "$dir"
   command -v omarchy-menu-images >/dev/null || fail "Omarchy's image picker is not here"
   # It prints the chosen path, and nothing when you press Escape.
-  image=$(omarchy-menu-images --filterable --show-labels "$dir" 2>/dev/null)
+  image=$(omarchy-menu-images --filterable --show-labels "$dir" 2>/dev/null || true)
   [[ -n $image ]] || exit 0
 elif [[ -z $image ]]; then
   image=$(find "$(screenshot_dir)" -maxdepth 1 -type f -name 'screenshot-*.png' -printf '%T@ %p\n' 2>/dev/null |
-    sort -rn | head -n1 | cut -d' ' -f2-)
+    sort -rn | head -n1 | cut -d' ' -f2- || true)
 fi
 [[ -n $image && -f $image ]] || fail "No screenshot to place" "Take one with omarchy capture first."
 
@@ -58,17 +61,17 @@ mcp() {
 place() {
   local alt=${name//[^[:alnum:]._-]/ } style="" call result
   # Top-level layers otherwise take the width of a desktop page. Keep the real size.
-  [[ $(file -b -- "$image") =~ ([0-9]+)\ x\ [0-9]+ ]] && style=" style=\"width:${BASH_REMATCH[1]}px\""
+  if [[ $(file -b -- "$image") =~ ([0-9]+)\ x\ [0-9]+ ]]; then style=" style=\"width:${BASH_REMATCH[1]}px\""; fi
   SESSION=$(curl -fsS -m 5 -X POST "$URL/mcp" -o /dev/null -D - -H 'Content-Type: application/json' \
     -H 'Accept: application/json, text/event-stream' -H 'X-Bogen-Agent: Screenshot' \
     -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"bogen-place-screenshot","version":"1"}}}' 2>/dev/null |
-    tr -d '\r' | awk 'tolower($1) == "mcp-session-id:" { print $2 }')
+    tr -d '\r' | awk 'tolower($1) == "mcp-session-id:" { print $2 }' || true)
   [[ -n $SESSION ]] || return 1
   mcp -o /dev/null -d '{"jsonrpc":"2.0","method":"notifications/initialized"}'
   call=$(jq -cn --arg html "<img src=\"$src\" alt=\"$alt\"$style>" \
     '{jsonrpc: "2.0", id: 2, method: "tools/call", params: {name: "html_write", arguments: {html: $html}}}')
   result=$(mcp -d "$call")
-  curl -fsS -m 5 -X DELETE "$URL/mcp" -H "Mcp-Session-Id: $SESSION" -o /dev/null 2>/dev/null
+  curl -fsS -m 5 -X DELETE "$URL/mcp" -H "Mcp-Session-Id: $SESSION" -o /dev/null 2>/dev/null || true
   jq -e '.result and (.result.isError | not)' <<<"$result" >/dev/null
 }
 
@@ -78,5 +81,5 @@ if place; then
 fi
 
 # Uploaded, but no file is open in an editor to take it. The clipboard still works.
-wl-copy --type "$type" <"$image" 2>/dev/null
+wl-copy --type "$type" <"$image" 2>/dev/null || true
 tell "Screenshot ready" "No file is open in Bogen. Paste it onto the canvas."

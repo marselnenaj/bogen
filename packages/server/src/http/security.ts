@@ -3,6 +3,8 @@ import type { IncomingMessage } from 'node:http';
 import { EXTENSION_ROUTE, isExtensionOrigin } from '../extension-origin.ts';
 
 export const COOKIE = 'bogen_token';
+/** `__Host-` makes the browser insist on Secure, Path=/ and no Domain when served over HTTPS. */
+export const SECURE_COOKIE = '__Host-bogen_token';
 
 export interface GuardOptions {
   /** The actual port, known only after listening. */
@@ -34,18 +36,43 @@ function sameSecret(a: string, b: string): boolean {
   return timingSafeEqual(hash(a), hash(b));
 }
 
+/** Whether the request arrived over HTTPS directly or behind an HTTPS reverse proxy. */
+export function isHttpsRequest(req: IncomingMessage): boolean {
+  if ((req.socket as { encrypted?: boolean } | undefined)?.encrypted) return true;
+  const xfp = req.headers['x-forwarded-proto'];
+  if (typeof xfp === 'string' && xfp.split(',')[0]?.trim().toLowerCase() === 'https') return true;
+  const fwd = req.headers.forwarded;
+  if (typeof fwd === 'string' && /(?:^|[;,\s])proto=https(?:[;,\s]|$)/i.test(fwd)) return true;
+  return false;
+}
+
+/** Set-Cookie header value for the session token; uses `__Host-` and `Secure` when served over HTTPS. */
+export function tokenCookieHeader(req: IncomingMessage, token: string): string {
+  const encoded = encodeURIComponent(token);
+  if (isHttpsRequest(req)) {
+    return `${SECURE_COOKIE}=${encoded}; HttpOnly; Secure; SameSite=Strict; Path=/`;
+  }
+  return `${COOKIE}=${encoded}; HttpOnly; SameSite=Strict; Path=/`;
+}
+
 function cookieToken(req: IncomingMessage): string | undefined {
+  let secure: string | undefined;
+  let plain: string | undefined;
   for (const part of (req.headers.cookie ?? '').split(';')) {
     const at = part.indexOf('=');
-    if (at <= 0 || part.slice(0, at).trim() !== COOKIE) continue;
-    // Written with encodeURIComponent (server.ts), so read back the same way.
+    if (at <= 0) continue;
+    const name = part.slice(0, at).trim();
+    if (name !== SECURE_COOKIE && name !== COOKIE) continue;
+    // Written with encodeURIComponent (tokenCookieHeader), so read back the same way.
     try {
-      return decodeURIComponent(part.slice(at + 1).trim());
+      const value = decodeURIComponent(part.slice(at + 1).trim());
+      if (name === SECURE_COOKIE) secure = value;
+      else plain = value;
     } catch {
-      return undefined;
+      continue;
     }
   }
-  return undefined;
+  return secure ?? plain;
 }
 
 /**
@@ -73,14 +100,9 @@ export function tokenMatches(options: GuardOptions, candidate: string | null | u
 }
 
 /**
- * Rules for every request and socket upgrade:
- * - On loopback, the Host must be a loopback name on our port, which stops DNS rebinding.
- * - With a token, the secret stops rebinding instead, so any Host may reach a server behind a proxy.
- * - A browser's Origin must be the same origin as the Host, whichever the mode. WebSockets get no CORS
- *   protection and neither do simple POSTs, so this is what keeps foreign pages out.
- * - CLI and MCP clients send no Origin. They pass, subject to the token if there is one.
+ * Host, Origin and Sec-Fetch checks run before any cookie exchange or route dispatch.
  */
-export function checkRequest(req: IncomingMessage, options: GuardOptions, url: URL): Verdict {
+export function checkOriginAndHost(req: IncomingMessage, options: GuardOptions, url: URL): Verdict {
   const hostHeader = req.headers.host ?? '';
   const host = splitHost(hostHeader);
   if (options.strict && !options.token) return { ok: false, status: 503, message: 'Not ready.' };
@@ -101,18 +123,37 @@ export function checkRequest(req: IncomingMessage, options: GuardOptions, url: U
   // It could not read the answer, but nothing of ours has a reason to answer it either.
   if (req.headers['sec-fetch-site'] === 'same-site' && !options.dev && !(origin && options.allowedOrigins?.includes(origin))) return { ok: false, status: 403, message: 'Requests from another site are not allowed.' };
   if (origin !== undefined && !originAllowed(origin, hostHeader, options)) return { ok: false, status: 403, message: 'This Origin is not allowed.' };
+  return { ok: true };
+}
 
+/** Token authentication for HTTP requests and WebSocket upgrades. */
+export function checkAuth(req: IncomingMessage, options: GuardOptions): Verdict {
   if (options.token) {
     const auth = req.headers.authorization;
     const bearer = auth?.startsWith('Bearer ') ? auth.slice(7) : undefined;
-    // Browsers cannot set headers on a WebSocket, so upgrades may carry the token in the query.
-    const query = req.headers.upgrade ? url.searchParams.get('token') : null;
-    const passes = tokenMatches(options, bearer) || (!options.strict && (tokenMatches(options, cookieToken(req)) || tokenMatches(options, query)));
+    // Browsers authenticate WebSocket upgrades with the HttpOnly cookie set by `/?token=`, and
+    // non-browser clients send `Authorization: Bearer <token>`. Query-string tokens are not accepted
+    // on upgrades so secrets cannot leak into reverse-proxy access logs or diagnostics.
+    const passes = tokenMatches(options, bearer) || (!options.strict && tokenMatches(options, cookieToken(req)));
     if (!passes) {
       return { ok: false, status: 401, message: 'A valid token is required. Open /?token=<token> in a browser, or send Authorization: Bearer <token>.' };
     }
   }
   return { ok: true };
+}
+
+/**
+ * Rules for every request and socket upgrade:
+ * - On loopback, the Host must be a loopback name on our port, which stops DNS rebinding.
+ * - With a token, the secret stops rebinding instead, so any Host may reach a server behind a proxy.
+ * - A browser's Origin must be the same origin as the Host, whichever the mode. WebSockets get no CORS
+ *   protection and neither do simple POSTs, so this is what keeps foreign pages out.
+ * - CLI and MCP clients send no Origin. They pass, subject to the token if there is one.
+ */
+export function checkRequest(req: IncomingMessage, options: GuardOptions, url: URL): Verdict {
+  const originVerdict = checkOriginAndHost(req, options, url);
+  if (!originVerdict.ok) return originVerdict;
+  return checkAuth(req, options);
 }
 
 function originAllowed(origin: string, hostHeader: string, options: GuardOptions): boolean {

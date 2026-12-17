@@ -11,7 +11,7 @@ concurrency:
 jobs:
   source-and-package:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -21,12 +21,42 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci --no-fund --no-audit
+      - name: Lint shell scripts
+        run: |
+          bash -n install.sh integrations/omarchy/deploy.sh integrations/omarchy/install.sh integrations/omarchy/lib.sh integrations/omarchy/uninstall.sh integrations/omarchy/bin/bogen-launch integrations/omarchy/bin/bogen-place-screenshot integrations/omarchy/hooks/bogen-reload
+          shellcheck -x -P integrations/omarchy -S warning install.sh integrations/omarchy/deploy.sh integrations/omarchy/install.sh integrations/omarchy/uninstall.sh integrations/omarchy/bin/bogen-launch integrations/omarchy/bin/bogen-place-screenshot integrations/omarchy/hooks/bogen-reload
       - run: npm run check:release-source
       - run: node scripts/check-asset-provenance.mjs
       - run: npm run typecheck
       - run: npm run build
       - run: npm run check:docs
-      - name: Core, editor and distribution contracts
-        run: npx vitest run packages/core/test apps/editor/test packages/server/test/release.test.ts packages/server/test/release-recovery.test.ts packages/server/test/settings-startup.test.ts packages/server/test/screen-previews.test.ts packages/server/test/canvas-plan.test.ts packages/server/test/updates.test.ts packages/server/test/phone.test.ts packages/server/test/peers.test.ts
+      - name: Core and editor tests
+        run: npx vitest run packages/core/test apps/editor/test
+      - name: Server non-browser and security tests
+        run: node scripts/ci-server-tests.mjs unit --maxWorkers=4
       - name: Pack with locked runtime dependencies
         run: npm run release:npm -- --no-build
+
+  server-browser-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --no-fund --no-audit
+      - name: Locate headless Chromium
+        run: |
+          BROWSER="$(command -v google-chrome || command -v chromium || command -v chromium-browser || true)"
+          if [ -z "$BROWSER" ]; then
+            echo "No Chromium/Chrome binary found on runner" >&2
+            exit 1
+          fi
+          echo "BOGEN_BROWSER=$BROWSER" >> "$GITHUB_ENV"
+          echo "BOGEN_NO_SANDBOX=1" >> "$GITHUB_ENV"
+      - name: Server headless-Chromium tests
+        run: node scripts/ci-server-tests.mjs browser --maxWorkers=4

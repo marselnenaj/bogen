@@ -2,7 +2,9 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { canVerifySocketOwner } from './local-user.ts';
 import { heldMessage, lockHolder, type ServeLock } from './serve-lock.ts';
+import { readSessionKey } from './session-key.ts';
 import { bogenHome, DEFAULT_PORT, ensurePrivateHome, homeId } from './util.ts';
 
 export interface ServerStatus {
@@ -37,7 +39,8 @@ export function connectionFromEnv(port?: number, env: NodeJS.ProcessEnv = proces
   // port, where the person's everyday server most likely runs on another folder.
   const recorded = named && port === undefined && !Number(env.BOGEN_PORT) ? readServerFile(path) : null;
   const chosen = port ?? (Number(env.BOGEN_PORT) || (recorded && alive(recorded.pid) ? recorded.port : DEFAULT_PORT));
-  return { url: `http://127.0.0.1:${chosen}`, token, port: chosen, home: { path, id: homeId(path), named } };
+  const resolvedToken = token ?? (!canVerifySocketOwner() ? readSessionKey(path) : undefined);
+  return { url: `http://127.0.0.1:${chosen}`, token: resolvedToken, port: chosen, home: { path, id: homeId(path), named } };
 }
 
 /**

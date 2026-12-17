@@ -68,7 +68,7 @@ exec env -i HOME="${remoteHome}" PATH="${bin}:${farm}" BOGEN_STANDIN_PORT="${por
 
     // Only reachable through OMARCHY_PATH, as on a real device over ssh.
     script(join(omarchy, 'bin/omarchy'), `echo "omarchy $* OMARCHY_PATH=$OMARCHY_PATH SIG=$HYPRLAND_INSTANCE_SIGNATURE XDG=$XDG_RUNTIME_DIR" >>"${calls}"`);
-    script(join(omarchy, 'bin/omarchy-plugin-validate'), `exec /usr/share/omarchy/bin/omarchy-plugin-validate "$@"`);
+    script(join(omarchy, 'bin/omarchy-plugin-validate'), existsSync('/usr/share/omarchy/bin/omarchy-plugin-validate') ? `exec /usr/share/omarchy/bin/omarchy-plugin-validate "$@"` : 'exit 0');
     script(join(omarchy, 'bin/omarchy-shell'), `echo "omarchy-shell $*" >>"${calls}"`);
 
     script(join(bin, 'mise'), `
@@ -198,7 +198,19 @@ exit 0`);
     expect(existsSync(join(base, 'nothing', 'server.json'))).toBe(false);
   }, 90_000);
 
-  it('says so when the device cannot be reached', async () => {
+  it('refuses invalid or non-numeric --port values before running ssh', async () => {
+    for (const bad of ['abc', '0', '65536', '29990;id', '29990$(id)', '-1']) {
+      const result = await new Promise<{ code: number; out: string }>((done) => {
+        execFile('bash', [DEPLOY, 'my-laptop@stand-in', '--dist', dist, '--port', bad], {
+          env: { ...process.env, BOGEN_DEPLOY_SSH: join(bin, 'ssh') },
+        }, (error, stdout, stderr) => done({ code: error ? Number(error.code) || 1 : 0, out: `${stdout}${stderr}` }));
+      });
+      expect(result.code, bad).toBe(2);
+      expect(result.out, bad).toContain('Invalid --port value');
+    }
+  });
+
+    it('says so when the device cannot be reached', async () => {
     script(join(bin, 'ssh-down'), 'echo "ssh: connect to host: No route" >&2; exit 255');
     const result = await new Promise<{ code: number; out: string }>((done) => {
       execFile('bash', [DEPLOY, 'nowhere', '--dist', dist], { env: { ...process.env, BOGEN_DEPLOY_SSH: join(bin, 'ssh-down') } }, (error, stdout, stderr) => done({ code: error ? 1 : 0, out: `${stdout}${stderr}` }));
@@ -209,7 +221,7 @@ exit 0`);
 });
 
 describe('the installer, over ssh', () => {
-  it('passes the plugin it installs through the real validator', () => {
+  it.runIf(existsSync('/usr/share/omarchy/bin/omarchy-plugin-validate'))('passes the plugin it installs through the real validator', () => {
     const out = execFileSync('/usr/share/omarchy/bin/omarchy-plugin-validate', [join(ROOT, 'integrations/omarchy/plugin')], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     expect(out).toBeDefined();
   });

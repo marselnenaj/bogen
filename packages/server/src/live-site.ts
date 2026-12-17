@@ -29,7 +29,7 @@ const HOP = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'proxy-au
 /** They would stop the page from loading in a frame, or the picker from running. It is the person's own dev server. */
 const STRIPPED_FROM_RESPONSES = new Set(['content-security-policy', 'content-security-policy-report-only', 'x-frame-options', 'cross-origin-opener-policy', 'cross-origin-resource-policy', 'content-length']);
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
-const COOKIE_NAME = 'bogen_token';
+const STRIPPED_COOKIES = new Set(['bogen_token', '__Host-bogen_token', '__Host-bogen_phone']);
 
 export interface LiveSiteInfo { id: string; target: string; dir: string; proxyUrl: string; historyKey: string }
 export interface PickedElement { selector: string; tag?: string; text?: string; html: string; styles: Record<string, string>; source?: { file?: string; line?: number; column?: number; via?: string } | null; url?: string }
@@ -64,7 +64,12 @@ export function checkFolder(raw: string): string {
 
 function escapeCookies(header: string | undefined): string | undefined {
   if (!header) return undefined;
-  const kept = header.split(';').map((p) => p.trim()).filter((p) => p && !p.startsWith(`${COOKIE_NAME}=`));
+  const kept = header.split(';').map((p) => p.trim()).filter((p) => {
+    if (!p) return false;
+    const at = p.indexOf('=');
+    const name = at > 0 ? p.slice(0, at).trim() : p;
+    return !STRIPPED_COOKIES.has(name);
+  });
   return kept.length ? kept.join('; ') : undefined;
 }
 

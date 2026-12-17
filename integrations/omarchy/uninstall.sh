@@ -2,9 +2,10 @@
 # Removes what install.sh added. Asks nothing, leaves your Bogen files alone, and
 # `--dry-run` only prints.
 
-set -uo pipefail
+set -euo pipefail
 
 HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=./lib.sh
 source "$HERE/lib.sh"
 
 while (($#)); do
@@ -22,8 +23,8 @@ while (($#)); do
   shift
 done
 
-((DRY_RUN)) && say "Dry run. Nothing will change."
-((SANDBOX)) && say "HOME is $HOME, not $REAL_HOME: files go there, and the live session is left alone."
+if ((DRY_RUN)); then say "Dry run. Nothing will change."; fi
+if ((SANDBOX)); then say "HOME is $HOME, not $REAL_HOME: files go there, and the live session is left alone."; fi
 
 step "Bar widget"
 if [[ -e $PLUGIN_DIR ]]; then
@@ -47,12 +48,12 @@ if [[ -f $HYPR_MAIN ]] && grep -qF -- "$MARKER_BEGIN" "$HYPR_MAIN"; then
   if ((DRY_RUN)); then
     say "  would remove the marked block from: $HYPR_MAIN"
   else
-    strip_hypr_block
+    strip_hypr_block || true
     say "  removed the marked block from: $HYPR_MAIN"
   fi
 fi
 remove_managed "$HYPR_SNIPPET"
-live hyprctl reload >/dev/null
+live hyprctl reload >/dev/null || true
 
 step "Theme and font hooks"
 for hook in theme-set font-set; do
@@ -65,15 +66,15 @@ if [[ -f $MIMEAPPS ]] && grep -q "^$MIME=$DESKTOP_NAME.desktop" "$MIMEAPPS"; the
   backup "$MIMEAPPS"
   run sed -i "\|^$MIME=$DESKTOP_NAME.desktop|d" "$MIMEAPPS"
 fi
-[[ -d $MIME_DIR ]] && run update-mime-database "$MIME_DIR" >/dev/null 2>&1
+if [[ -d $MIME_DIR ]]; then run update-mime-database "$MIME_DIR" >/dev/null 2>&1 || true; fi
 
 step "Launcher"
 if [[ -f $DESKTOP_FILE ]]; then
   if grep -q bogen-launch -- "$DESKTOP_FILE"; then
     run rm -f -- "$DESKTOP_FILE"
     run rm -f -- "$ICON_FILE"
-    ((DRY_RUN)) || say "  removed: $DESKTOP_FILE, $ICON_FILE"
-    run update-desktop-database "$APPS_DIR" >/dev/null 2>&1
+    if ((!DRY_RUN)); then say "  removed: $DESKTOP_FILE, $ICON_FILE"; fi
+    run update-desktop-database "$APPS_DIR" >/dev/null 2>&1 || true
   else
     say "  left in place, not ours: $DESKTOP_FILE"
   fi
@@ -81,9 +82,9 @@ fi
 
 step "User service"
 if [[ -f $UNIT ]]; then
-  live systemctl --user disable --now "$SERVICE"
+  live systemctl --user disable --now "$SERVICE" || true
   remove_managed "$UNIT"
-  live systemctl --user daemon-reload
+  live systemctl --user daemon-reload || true
 fi
 
 step "CLI and helper scripts"
@@ -100,5 +101,5 @@ if ((DRY_RUN)); then
 else
   say "Removed. Your designs in ${BOGEN_HOME:-$XDG_DATA_HOME/bogen} were not touched."
 fi
-[[ -d $BACKUP_DIR ]] && say "Backups: $BACKUP_DIR"
-((FAILURES == 0))
+if [[ -d $BACKUP_DIR ]]; then say "Backups: $BACKUP_DIR"; fi
+exit $((FAILURES == 0 ? 0 : 1))

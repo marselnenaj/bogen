@@ -59,7 +59,8 @@ main() {
     # before it is published. The checksum and the signature are checked all the same.
     from="${BOGEN_INSTALL_FROM:-}"
     if [ -n "$from" ]; then
-        package="$(cd "$from" && ls $NAME-*.tgz | head -n 1)"
+        package=""
+        for f in "$from/$NAME"-*.tgz; do [ -f "$f" ] && { package="$(basename "$f")"; break; }; done
         [ -n "$package" ] || fail "no $NAME-*.tgz in $from."
         version="${package#"$NAME"-}"; version="${version%.tgz}"
         for file in "$package" "$package.sha256" "$package.sig"; do cp "$from/$file" "$work/$file"; done

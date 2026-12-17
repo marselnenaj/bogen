@@ -236,7 +236,7 @@ const rpc = (session, id, method, params) => fetch(config.url, { method: 'POST',
     await new Promise<void>((done) => echo.listen(0, '127.0.0.1', done));
     const echoPort = (echo.address() as { port: number }).port;
     const other = await (await fetch(`${h.base}/api/live/sites`, json({ url: `http://127.0.0.1:${echoPort}`, dir: project }))).json() as { id: string; proxyUrl: string };
-    const got = await fetch(`${other.proxyUrl}/x`, { redirect: 'manual', headers: { cookie: 'bogen_token=secret; theirs=1', origin: other.proxyUrl } });
+    const got = await fetch(`${other.proxyUrl}/x`, { redirect: 'manual', headers: { cookie: 'bogen_token=secret; __Host-bogen_token=secret2; __Host-bogen_phone=secret3; theirs=1', origin: other.proxyUrl } });
     expect(seen.cookie).toBe('theirs=1');
     expect(seen.host).toBe(`127.0.0.1:${echoPort}`);
     expect(seen.origin).toBe(`http://127.0.0.1:${echoPort}`);

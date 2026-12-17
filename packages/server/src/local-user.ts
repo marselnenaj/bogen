@@ -8,7 +8,9 @@ import type { Socket } from 'node:net';
  * socket in /proc/net/tcp and tcp6, so the server can keep its loopback listener to its own user (and
  * root, who could read the files anyway) with no token for the browser, the CLI or the bar to carry.
  *
- * Elsewhere, and where /proc cannot be read, the owner is unknown and the caller decides.
+ * Where /proc cannot be read or process.getuid is unavailable, loopback ownership cannot be verified,
+ * so `fromOwnUser` fails closed. Callers that need loopback without /proc (e.g., hidepid=2 containers,
+ * macOS, Windows) should authenticate with a per-user 0600 session key or an explicit --token.
  */
 
 const TABLES = ['/proc/net/tcp', '/proc/net/tcp6'];
@@ -24,10 +26,16 @@ const readTable: ReadTable = (path) => {
   }
 };
 
+/** Whether kernel socket-owner verification via /proc/net/tcp(6) is available in this environment. */
+export function canVerifySocketOwner(read: ReadTable = readTable, uid: number | null | undefined = process.getuid?.()): boolean {
+  if (uid === undefined || uid === null) return false;
+  return TABLES.some((path) => read(path) !== null);
+}
+
 /**
  * The uid that owns the client end of a connection from `clientPort` to `serverPort`: the row whose
- * local port is the client's and whose remote port is ours. Null when no table could be read or no row
- * matches. Undefined when there is no /proc to ask.
+ * local port is the client's and whose remote port is ours. Null when no row matches in readable
+ * tables. Undefined when no /proc table could be read.
  */
 export function socketOwner(clientPort: number, serverPort: number, read: ReadTable = readTable): number | null | undefined {
   let readAny = false;
@@ -53,23 +61,35 @@ function portOf(address: string): number {
 const LOOPBACK = /^(127\.|::1$|::ffff:127\.)/;
 
 /**
- * Whether a connection comes from this process's user or root. True where the platform cannot say, so
- * macOS and Windows keep working as before; the security policy says so.
+ * Whether a connection comes from this process's user or root. Fails closed when the platform or
+ * /proc/net/tcp cannot verify the peer UID.
  */
-export function fromOwnUser(socket: Socket, read: ReadTable = readTable, uid = process.getuid?.()): boolean {
-  if (uid === undefined) return true;
+export function fromOwnUser(socket: Socket, read: ReadTable = readTable, uid: number | null | undefined = process.getuid?.()): boolean {
+  if (uid === undefined || uid === null) return false;
   const { remotePort, localPort } = socket;
   if (!remotePort || !localPort) return false;
   const owner = socketOwner(remotePort, localPort, read);
-  return owner === undefined || owner === uid || owner === 0;
+  return owner === uid || owner === 0;
 }
 
 /**
- * Closes every loopback connection another local user opens, before it can send a byte we read.
- * Connections from other machines are left to the listener's own rules.
+ * Closes every loopback connection another local user opens (or whose owner cannot be verified),
+ * before it can send a byte we read. Connections from other machines are left to the listener's own rules.
  */
-export function keepToOwnUser(server: Server, read: ReadTable = readTable, uid = process.getuid?.()): void {
+export function keepToOwnUser(
+  server: Server,
+  read: ReadTable = readTable,
+  uid: number | null | undefined = process.getuid?.(),
+  warn: (message: string) => void = (message) => console.error(message),
+): void {
+  let warned = false;
   server.on('connection', (socket: Socket) => {
-    if (LOOPBACK.test(socket.remoteAddress ?? '') && !fromOwnUser(socket, read, uid)) socket.destroy();
+    if (LOOPBACK.test(socket.remoteAddress ?? '') && !fromOwnUser(socket, read, uid)) {
+      if (!warned && !canVerifySocketOwner(read, uid)) {
+        warned = true;
+        warn('bogen: cannot read /proc/net/tcp to verify loopback socket owner; closing unauthenticated loopback connection. Use --token, BOGEN_TOKEN, or session.key.');
+      }
+      socket.destroy();
+    }
   });
 }

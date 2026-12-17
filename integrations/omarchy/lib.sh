@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Shared by install.sh and uninstall.sh. Sourced, not run.
 
 PLUGIN_ID=dev.bogen.bogen

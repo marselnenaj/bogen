@@ -94,7 +94,7 @@ import { UpdateWatch } from '../updates.ts';
 import { MAX_COLORS, MIN_COLORS, VECTORIZE_DETAILS, vectorizeAsset } from '../vectorize.ts';
 import { buildGlyphFontInto } from '../glyph-font-build.ts';
 import { FULL_VERSION, VERSION } from '../version.ts';
-import { checkRequest, COOKIE, pathRefusal, tokenMatches, type GuardOptions } from './security.ts';
+import { checkAuth, checkOriginAndHost, checkRequest, pathRefusal, tokenCookieHeader, tokenMatches, type GuardOptions } from './security.ts';
 import { serveEditor } from './static.ts';
 import { receiveAsset, serveAsset } from './assets.ts';
 import { handleTransfer } from './transfer-routes.ts';
@@ -1051,14 +1051,21 @@ export class BogenServer {
     if (guard.phone) return this.onPhoneRequest(req, res, url, guard);
     if (isPeerPath(url.pathname)) return this.peers.handleHttp(req, res, url);
     try {
+      const originVerdict = checkOriginAndHost(req, guard, url);
+      if (!originVerdict.ok) return sendJson(res, originVerdict.status, { error: originVerdict.message });
       // Opening `/?token=` exchanges the secret for a cookie, and takes it out of the address bar.
       const given = url.searchParams.get('token');
       if (req.method === 'GET' && url.pathname === '/' && given && !guard.strict && tokenMatches(guard, given)) {
-        res.writeHead(303, { Location: '/', 'Set-Cookie': `${COOKIE}=${encodeURIComponent(given)}; HttpOnly; SameSite=Strict; Path=/` });
+        res.writeHead(303, {
+          Location: '/',
+          'Set-Cookie': tokenCookieHeader(req, given),
+          'Cache-Control': 'no-store',
+          'Referrer-Policy': 'no-referrer',
+        });
         res.end();
         return;
       }
-      const verdict = checkRequest(req, guard, url);
+      const verdict = checkAuth(req, guard);
       if (!verdict.ok) return sendJson(res, verdict.status, { error: verdict.message });
       if (guard.strict && isLocalOnlyPath(url.pathname)) return sendJson(res, 403, { error: 'Only from this machine.' });
       if (EXTENSION_ROUTE.test(url.pathname) && extensionCors(req, res)) return;
