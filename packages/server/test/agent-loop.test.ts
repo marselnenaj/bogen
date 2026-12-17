@@ -1,5 +1,5 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -705,7 +705,9 @@ describe('install and uninstall, with a skill', () => {
     expect(tomlRemoveServer('# mine\n\n[mcp_servers.bogen]\ncommand = "x"\n\n[other]\na = 1\n', 'bogen').text).toBe('# mine\n\n[other]\na = 1\n');
   });
 
-  it('runs for real through the CLI in a temporary home, with the real clients', async () => {
+  const hasRealClient = (bin: string) => spawnSync(bin, ['--version'], { env: { ...process.env, PATH: saved.PATH }, stdio: 'ignore' }).status === 0;
+
+  it.runIf(hasRealClient('claude') && hasRealClient('codex'))('runs for real through the CLI in a temporary home, with the real clients', async () => {
     const cli = resolve(import.meta.dirname, '../src/cli.ts');
     const tsx = resolve(import.meta.dirname, '../../../node_modules/.bin/tsx');
     const env = { ...process.env, HOME: home, PATH: saved.PATH, CODEX_HOME: join(home, '.codex'), XDG_CONFIG_HOME: join(home, '.config'), BOGEN_HOME: join(home, 'bogen') };

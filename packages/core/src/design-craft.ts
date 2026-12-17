@@ -146,7 +146,7 @@ export function previewsSystem(doc: BogenDoc): boolean {
  * The rules about a choice a system preview does not make. Its interface face is the system's: Omarchy sets its bar,
  * launcher and terminal in JetBrains Mono, so monospace there is the system, not decoration.
  */
-export const SYSTEM_PREVIEW_EXEMPT: readonly CraftRule[] = ['decorative-mono', 'grotesk-mono', 'no-visual', 'stat-row'];
+export const SYSTEM_PREVIEW_EXEMPT: readonly CraftRule[] = ['decorative-mono', 'grotesk-mono', 'no-visual', 'stat-row', 'boxes'];
 
 /** A text made only of private-use characters is an icon from an icon font (a Nerd Font glyph, a logo glyph), not type. */
 export function isIconGlyph(text: string): boolean {

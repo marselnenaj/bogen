@@ -48,7 +48,7 @@ describe('whole-site capture, fonts and interaction rules', () => {
       '/': page(`<nav><a href="#pricing">Pricing</a> <a href="/about">About</a> <a href="/from-link">Linked</a> <a href="https://example.com/elsewhere">Away</a></nav>
         <h1 style="font-size:64px">Home</h1><a class="cta only-on-hover external" href="/about">Start</a>
         <div class="card"><p class="title">Card</p></div>
-        <section id="pricing"><h2>Pricing</h2></section><section id="not-linked"><h2>Other</h2></section>`, `<link rel="stylesheet" href="http://localhost:${otherPort}/x.css">`),
+        <section id="pricing"><h2>Pricing</h2></section><section id="not-linked"><h2>Other</h2></section>`, `<link rel="stylesheet" href="http://127.0.0.1:${otherPort}/x.css">`),
       '/about': page('<h1>About</h1><a href="/about#team">Team</a><div id="team">The team</div>'),
       '/pricing': page('<h1>Prices</h1>'),
       '/from-link': page('<h1>Only found through a link</h1>'),
