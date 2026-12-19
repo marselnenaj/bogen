@@ -58,7 +58,17 @@ export function safeUrl(url: string | undefined): string | undefined {
 }
 
 function isSafeUrlValue(value: string): boolean {
-  return !/expression\s*\(|javascript:|@import/i.test(value);
+  const compact = value.replace(/[\u0000-\u0020]+/g, '');
+  return !/expression\s*\(|javascript:|vbscript:|data\s*:\s*text\/html|@import/i.test(compact);
+}
+
+function isSafeSvgStyle(css: string): boolean {
+  const compact = css.replace(/[\u0000-\u0020]+/g, '');
+  if (/@import|@charset|@namespace|expression\s*\(|javascript:|vbscript:|<\/|\\/i.test(compact)) return false;
+  // Disallow external url(...) loads inside inline SVG <style>; fragment references like url(#grad) stay allowed.
+  const withoutFragments = css.replace(/url\(\s*(["']?)#[^)"'\s]+\1\s*\)/gi, '');
+  if (/url\s*\(/i.test(withoutFragments)) return false;
+  return true;
 }
 
 /** Names a shader must not pass on: its parameters become React props in the shader runtime. */
@@ -113,7 +123,7 @@ export function checkAttrs(type: NodeType, attrs: Record<string, string>): AttrV
   for (const [name, value] of Object.entries(attrs)) {
     const refuse = (reason: string) => rejected.push({ name, reason });
     if (/^on/i.test(name)) refuse('Event handlers are not allowed. Designs are static HTML and CSS.');
-    else if (!isSafeUrlValue(value)) refuse('The value contains something that could run code.');
+    else if (!isSafeUrlValue(value)) refuse('This value is not allowed because it contains something that could run code.');
     else if (type === 'shader') {
       if (!/^[a-zA-Z][\w-]*$/.test(name) || SHADER_RESERVED.has(name.toLowerCase())) refuse('This is not a shader parameter.');
       else if (name === 'image' && !safeUrl(value)) refuse('This URL scheme is not allowed.');
@@ -158,8 +168,18 @@ function allowedSvgElement(el: Element): boolean {
   const name = el.name.toLowerCase();
   if (name.startsWith('fe')) return true;
   if (!SVG_ELEMENTS.has(name)) return false;
-  // Animating a link target to a script URL gets past attribute checks.
-  return !(name.startsWith('animate') && /href/i.test(el.attribs.attributeName ?? el.attribs.attributename ?? ''));
+  // Animating a link target or event attribute gets past static attribute checks (match attribute names case-insensitively).
+  if (name.startsWith('animate') || name === 'set') {
+    for (const [attr, val] of Object.entries(el.attribs)) {
+      if (attr.toLowerCase() === 'attributename') {
+        const target = val.replace(/[\u0000-\u0020]+/g, '').toLowerCase();
+        if (target.includes('href') || target.startsWith('on') || target === 'src' || target === 'action' || target === 'formaction' || target === 'data') {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
 }
 
 function cleanSvg(el: Element): void {
@@ -167,14 +187,17 @@ function cleanSvg(el: Element): void {
   // used here and the HTML parser that later reads the output, which is how sanitizers get bypassed.
   el.children = el.children.filter((c) => (isTag(c) ? allowedSvgElement(c) : isText(c)));
   if (el.name.toLowerCase() === 'style') {
-    for (const c of el.children) if (isText(c) && /@import|expression\s*\(|javascript:|<\//i.test(c.data)) c.data = '';
+    // Strip non-text nodes FIRST so split tags like `@<g/>import` cannot recombine after validation.
     el.children = el.children.filter(isText);
+    const combined = el.children.map((c) => (isText(c) ? c.data : '')).join('');
+    if (!isSafeSvgStyle(combined)) el.children = [];
   }
   for (const name of Object.keys(el.attribs)) {
     const value = el.attribs[name] ?? '';
     const lower = name.toLowerCase();
+    const compact = value.replace(/[\u0000-\u0020]+/g, '');
     if (lower.startsWith('on')) delete el.attribs[name];
-    else if ((lower === 'href' || lower === 'xlink:href') && !value.trim().startsWith('#') && !/^data:image\/(?!svg)/i.test(value.trim())) delete el.attribs[name];
+    else if ((lower === 'href' || lower === 'xlink:href') && !compact.startsWith('#') && !/^data:image\/(?!svg)/i.test(compact)) delete el.attribs[name];
     else if (!isSafeUrlValue(value)) delete el.attribs[name];
   }
   for (const c of el.children) if (isTag(c)) cleanSvg(c);

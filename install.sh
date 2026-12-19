@@ -68,10 +68,8 @@ main() {
         say "Looking for the latest release"
         curl -fsSL "$API" -o "$work/release.json" 2>/dev/null || fail "no release found at github.com/$REPOSITORY."
         tag="$(sed -n 's/^ *"tag_name": *"\([^"]*\)".*/\1/p' "$work/release.json" | head -n 1)"
-        case "$tag" in
-            v[0-9]*) ;;
-            *) fail "the latest release has no usable version." ;;
-        esac
+        printf '%s' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$' \
+            || fail "the latest release has no usable version."
         version="${tag#v}"
         package="$NAME-$version.tgz"
         say "Downloading $package"
@@ -81,13 +79,19 @@ main() {
     fi
 
     say "Checking the package"
-    (cd "$work" && sha256sum --check --status "$package.sha256") || fail "the package does not match its checksum. Nothing was installed."
+    # Verify the Ed25519 signature first, then check SHA-256 directly against the expected package file
+    # (never trusting an unverified filename embedded in the .sha256 file).
     # An Ed25519 public key in DER: a fixed prefix, then the 32 raw bytes.
     { printf '\060\052\060\005\006\003\053\145\160\003\041\000'; printf '%s' "$PUBLIC_KEY" | base64 -d; } > "$work/key.der"
     base64 -d "$work/$package.sig" > "$work/signature" || fail "the signature file is damaged. Nothing was installed."
     openssl pkeyutl -verify -rawin -pubin -keyform DER -inkey "$work/key.der" \
         -in "$work/$package" -sigfile "$work/signature" >/dev/null 2>&1 \
         || fail "the package's signature is not valid. Nothing was installed."
+    expected_sha="$(awk 'NR==1 { print $1 }' "$work/$package.sha256")"
+    printf '%s' "$expected_sha" | grep -Eq '^[0-9a-fA-F]{64}$' \
+        || fail "the checksum file is damaged. Nothing was installed."
+    actual_sha="$(sha256sum "$work/$package" | awk '{ print $1 }')"
+    [ "$actual_sha" = "$expected_sha" ] || fail "the package does not match its checksum. Nothing was installed."
 
     say "Installing Bogen $version"
     mkdir -p "$PREFIX" "$BIN"

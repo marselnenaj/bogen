@@ -1,5 +1,5 @@
 import { applyRemoteUpdate, staleFor } from './design-branches.ts';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile, rename, rm, stat, chmod, mkdir } from 'node:fs/promises';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { hostname } from 'node:os';
@@ -68,7 +68,7 @@ const EMPTY_STATE_VECTOR = new Uint8Array([0]);
 const b64 = (bytes: Uint8Array) => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
 const unb64 = (text: string) => new Uint8Array(Buffer.from(text, 'base64'));
 
-export interface PeerRecord { id: string; name: string; url: string; token: string }
+export interface PeerRecord { id: string; name: string; url: string; token: string; inboundTokenHash?: string }
 export interface PeerStatus {
   id: string; name: string; state: 'connected' | 'offline'; lastSyncAt: number | null; pending: number; error?: string;
   /** What that device reports, once it has been heard from. Old builds say nothing. */
@@ -91,7 +91,7 @@ const DeviceName = z.string().trim().min(1).max(100);
 const FileId = z.string().regex(FILE_ID);
 const Timestamp = z.number().finite().nonnegative();
 
-const PeerRecordSchema = z.object({ id: DeviceId, name: DeviceName, url: z.string().max(300), token: z.string().min(16).max(200) });
+const PeerRecordSchema = z.object({ id: DeviceId, name: DeviceName, url: z.string().max(300), token: z.string().min(16).max(200), inboundTokenHash: z.string().regex(/^[0-9a-f]{64}$/).optional() });
 const RemoteFile = z.object({
   id: FileId, name: z.string().trim().min(1).max(200), updatedAt: Timestamp,
   nameAt: Timestamp.optional(), createdAt: Timestamp.optional(), deleted: z.boolean().optional(), snapshot: z.string().max(MAX_JSON_BYTES).optional(), kind: z.literal('brand').optional(),
@@ -113,7 +113,7 @@ const NotesBody = z.object({
     texts: z.object({ ours: TextVersionSchema, theirs: TextVersionSchema }).optional(),
   })).max(100),
 });
-const RegisterBody = z.object({ id: DeviceId, name: DeviceName, url: z.string().max(300), token: z.string().min(16).max(200) });
+const RegisterBody = z.object({ id: DeviceId, name: DeviceName, url: z.string().max(300), token: z.string().min(16).max(200), perPeerToken: z.boolean().optional() });
 const AddBody = z.object({ url: z.string().max(300), token: z.string().min(16).max(200), name: DeviceName.optional(), insecure: z.boolean().optional() });
 const PairBody = z.object({ name: DeviceName.optional(), insecure: z.boolean().optional() });
 const TailnetBody = z.object({ on: z.boolean() });
@@ -354,6 +354,8 @@ export interface PeerManagerDeps {
   timelineSync?: () => TimelineSync;
   /** `/api/peer/runs/*`: a paired device asking this one's agents. It decides itself whether that device may. */
   remoteRuns?: (peer: { id: string; name: string }, req: IncomingMessage, res: ServerResponse, parts: string[]) => Promise<void>;
+  /** Called when a peer is removed so dependent allowlists (e.g. remote-runs) revoke it immediately. */
+  onPeerRemoved?: (deviceId: string) => Promise<void>;
   /** Where a paired phone opens Bogen here, when the phone listener is on. Told to the other devices for their phones. */
   phoneUrl?: () => string | null;
 }
@@ -525,7 +527,7 @@ export class PeerManager {
     this.closed = true;
     this.abort.abort();
     this.presence.close();
-    for (const timer of [this.heartbeat, this.sweeper, this.hintTimer, this.notifyTimer, this.stateTimer]) if (timer) clearTimeout(timer);
+    for (const timer of [this.heartbeat, this.sweeper, this.hintTimer, this.timelineTimer, this.notifyTimer, this.stateTimer]) if (timer) clearTimeout(timer);
     for (const queued of this.inbox.values()) clearTimeout(queued.timer);
     this.inbox.clear();
     for (const link of this.links.values()) this.closeLink(link);
@@ -594,8 +596,15 @@ export class PeerManager {
   }
 
   private saveConfig(): Promise<void> {
-    const body = `${JSON.stringify(this.config, null, 2)}\n`;
-    this.configWrite = this.configWrite.catch(() => {}).then(() => atomicWrite(join(this.deps.home, 'config.json'), body, 0o600));
+    // Merge only peer-owned keys through Storage.updateConfig so figmaToken and other config keys are never clobbered.
+    const patch = {
+      deviceId: this.config.deviceId,
+      deviceName: this.config.deviceName,
+      peerToken: this.config.peerToken,
+      tailnet: this.config.tailnet,
+      peers: this.config.peers,
+    } as Record<string, unknown>;
+    this.configWrite = this.configWrite.catch(() => {}).then(() => this.deps.storage.updateConfig(patch as never));
     return this.configWrite;
   }
 
@@ -797,20 +806,58 @@ export class PeerManager {
     }
   }
 
-  private checkBearer(req: IncomingMessage): boolean {
-    const auth = req.headers.authorization;
-    return tokenMatches(this.guard, auth?.startsWith('Bearer ') ? auth.slice(7) : undefined);
+  private hashPeerToken(token: string): string {
+    return createHash('sha256').update(token, 'utf8').digest('hex');
   }
 
-  /** The `/peer` socket. Always needs the peer token, on either listener. */
+  private bearerOf(req: IncomingMessage): string | undefined {
+    const auth = req.headers.authorization;
+    return auth?.startsWith('Bearer ') ? auth.slice(7) : undefined;
+  }
+
+  /**
+   * Authenticates an inbound peer request. Per-peer unique tokens strictly bind the caller to that peer's id
+   * (defeating X-Bogen-Device spoofing and enforcing immediate per-peer revocation). The shared pairing token is
+   * accepted only for pairing registration or legacy peers paired before per-peer tokens existed.
+   */
+  private authenticatePeer(req: IncomingMessage): { kind: 'peer'; link: PeerLink } | { kind: 'pairing' } | null {
+    const presented = this.bearerOf(req);
+    if (!presented) return null;
+    const presentedHash = Buffer.from(this.hashPeerToken(presented), 'hex');
+    for (const link of this.links.values()) {
+      const expectedHex = link.record.inboundTokenHash;
+      if (!expectedHex) continue;
+      const expected = Buffer.from(expectedHex, 'hex');
+      if (expected.length === presentedHash.length && timingSafeEqual(expected, presentedHash)) {
+        return { kind: 'peer', link };
+      }
+    }
+    if (tokenMatches(this.guard, presented)) return { kind: 'pairing' };
+    return null;
+  }
+
+  /** Resolves the authenticated peer link for non-register requests, never trusting a spoofed X-Bogen-Device header. */
+  private resolveInboundPeer(req: IncomingMessage, auth: { kind: 'peer'; link: PeerLink } | { kind: 'pairing' }): { link?: PeerLink; status?: number; message?: string } {
+    const device = typeof req.headers[DEVICE_HEADER] === 'string' ? req.headers[DEVICE_HEADER] : undefined;
+    if (auth.kind === 'peer') {
+      if (device && device !== auth.link.id) return { status: 403, message: 'Device header does not match peer token.' };
+      return { link: auth.link };
+    }
+    const link = device ? this.links.get(device) : undefined;
+    if (!link) return { status: 403, message: 'This device is not paired.' };
+    return { link };
+  }
+
+  /** The `/peer` socket. Always needs a valid peer token, on either listener. */
   handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer, url: URL): void {
     const refuse = (status: number, message: string) => socket.end(`HTTP/1.1 ${status} ${message}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
     if (url.pathname !== '/peer' || !this.started || this.closed) return void refuse(404, 'Not Found');
     if (req.headers.origin !== undefined) return void refuse(403, 'Forbidden');
-    if (!this.checkBearer(req)) return void refuse(401, 'Unauthorized');
-    const device = req.headers[DEVICE_HEADER];
-    const link = typeof device === 'string' ? this.links.get(device) : undefined;
-    if (!link) return void refuse(403, 'Forbidden');
+    const auth = this.authenticatePeer(req);
+    if (!auth) return void refuse(401, 'Unauthorized');
+    const resolved = this.resolveInboundPeer(req, auth);
+    if (!resolved.link) return void refuse(resolved.status ?? 403, resolved.status === 401 ? 'Unauthorized' : 'Forbidden');
+    const link = resolved.link;
     this.heard(link, req.headers[VERSION_HEADER], req.headers[FEATURES_HEADER]);
     this.wss.handleUpgrade(req, socket, head, (ws) => {
       link.incoming.add(ws);
@@ -1124,19 +1171,20 @@ export class PeerManager {
 
   // ---------------------------------------------------------------- HTTP, peer facing
 
-  /** `/api/peer/*`. Always needs the peer token, on either listener. Browsers have no business here. */
+  /** `/api/peer/*`. Always needs a valid peer token, on either listener. Browsers have no business here. */
   async handleHttp(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     try {
       if (!this.started || this.closed) throw new HttpError(503, 'Not ready.');
       if (req.headers.origin !== undefined) throw new HttpError(403, 'Not for browsers.');
-      if (!this.checkBearer(req)) throw new HttpError(401, 'A valid peer token is required.');
+      const auth = this.authenticatePeer(req);
+      if (!auth) throw new HttpError(401, 'A valid peer token is required.');
       const parts = url.pathname.split('/').filter(Boolean).slice(2);
       const method = req.method ?? 'GET';
       const [a, b, c] = parts;
-      if (a === 'register' && !b && method === 'POST') return send(res, 200, await this.onRegister(req));
-      const device = req.headers[DEVICE_HEADER];
-      const link = typeof device === 'string' ? this.links.get(device) : undefined;
-      if (!link) throw new HttpError(403, 'This device is not paired.');
+      if (a === 'register' && !b && method === 'POST') return send(res, 200, await this.onRegister(req, auth));
+      const resolved = this.resolveInboundPeer(req, auth);
+      if (!resolved.link) throw new HttpError(resolved.status ?? 403, resolved.message ?? 'This device is not paired.');
+      const link = resolved.link;
       this.heard(link, req.headers[VERSION_HEADER], req.headers[FEATURES_HEADER]);
       if (a === 'manifest' && !b && method === 'GET') return send(res, 200, await this.manifest());
       const teams = this.deps.teams?.();
@@ -1174,14 +1222,27 @@ export class PeerManager {
     }
   }
 
-  private async onRegister(req: IncomingMessage): Promise<{ id: string; name: string; version: string }> {
+  private async onRegister(req: IncomingMessage, auth: { kind: 'peer'; link: PeerLink } | { kind: 'pairing' }): Promise<{ id: string; name: string; version: string; token?: string }> {
     const body = await parseBody(req, RegisterBody);
     if (body.id === this.deviceId) throw new HttpError(409, 'That is this device.');
+    if (auth.kind === 'peer' && auth.link.id !== body.id) {
+      throw new HttpError(403, 'A peer token cannot register another device.');
+    }
+    const existing = this.links.get(body.id);
+    // Prevent a peer holding the shared pairing token from hijacking an already-paired peer's URL/token.
+    if (existing && auth.kind === 'pairing' && existing.record.inboundTokenHash) {
+      throw new HttpError(409, 'That device is already paired. Remove it first to re-pair.');
+    }
     let url: string;
     try {
       url = normalizePeerUrl(body.url, this.allowAnyHost);
     } catch (e) {
       throw new HttpError(400, errorMessage(e));
+    }
+    if (body.perPeerToken) {
+      const inboundToken = randomBytes(32).toString('base64url');
+      await this.upsertPeer({ id: body.id, name: body.name, url, token: body.token, inboundTokenHash: this.hashPeerToken(inboundToken) });
+      return { id: this.deviceId, name: this.deviceName, version: this.version, token: inboundToken };
     }
     await this.upsertPeer({ id: body.id, name: body.name, url, token: body.token });
     return { id: this.deviceId, name: this.deviceName, version: this.version };
@@ -1341,7 +1402,8 @@ export class PeerManager {
         console.error(`bogen: could not sync "${remote.name}" with ${link.record.name}: ${errorMessage(e)}`);
       }
     }
-    const missing = (await Promise.all(manifest.assets.filter(Storage.isAssetName).map(async (name) => ((await this.deps.storage.hasAsset(name)) || link.refusedAssets.has(name) ? null : name)))).filter((n): n is string => n !== null);
+    const localAssets = new Set(await this.deps.storage.listAssets());
+    const missing = manifest.assets.filter((name) => Storage.isAssetName(name) && !localAssets.has(name) && !link.refusedAssets.has(name));
     link.missingAssets = missing.length;
     this.notify();
     for (const name of missing) {
@@ -1705,12 +1767,14 @@ export class PeerManager {
       throw new HttpError(400, errorMessage(e));
     }
     const self = await this.ownUrl(Boolean(body.insecure));
+    // Mint a dedicated inbound token for this peer so revoking it never relies on rotating a shared token.
+    const inboundForPeer = randomBytes(32).toString('base64url');
     let answer: Response;
     try {
       answer = await fetch(`${url}/api/peer/register`, {
         method: 'POST', redirect: 'error', signal: AbortSignal.any([AbortSignal.timeout(15_000), this.abort.signal]),
         headers: { Authorization: `Bearer ${body.token}`, 'Content-Type': 'application/json', 'X-Bogen-Device': this.deviceId },
-        body: JSON.stringify({ id: this.deviceId, name: this.deviceName, url: self, token: this.token }),
+        body: JSON.stringify({ id: this.deviceId, name: this.deviceName, url: self, token: inboundForPeer, perPeerToken: true }),
       });
     } catch (e) {
       throw new HttpError(502, `Could not reach ${url}: ${errorMessage((e as Error).cause ?? e)}. Check that Bogen runs there, that your Tailscale policy allows TCP port 29990 between these devices, and that the firewall there lets Tailscale in; on Omarchy run there: sudo ufw allow in on tailscale0 to any port 29990 proto tcp`);
@@ -1718,10 +1782,22 @@ export class PeerManager {
     const text = (await readLimited(answer, MAX_JSON_BYTES)).toString('utf8');
     if (answer.status === 401) throw new HttpError(401, 'The peer refused this token.');
     if (!answer.ok) throw new HttpError(502, `The peer said ${answer.status}: ${text.slice(0, 300)}`);
-    const parsed = z.object({ id: DeviceId, name: DeviceName }).safeParse(JSON.parse(text));
+    let rawJson: unknown;
+    try {
+      rawJson = JSON.parse(text);
+    } catch {
+      throw new HttpError(502, 'That answer did not come from a Bogen peer.');
+    }
+    const parsed = z.object({ id: DeviceId, name: DeviceName, token: z.string().min(16).max(200).optional() }).safeParse(rawJson);
     if (!parsed.success) throw new HttpError(502, 'That answer did not come from a Bogen peer.');
     if (parsed.data.id === this.deviceId) throw new HttpError(409, 'That is this device.');
-    const record = { id: parsed.data.id, name: body.name ?? parsed.data.name, url, token: body.token };
+    const record: PeerRecord = {
+      id: parsed.data.id,
+      name: body.name ?? parsed.data.name,
+      url,
+      token: parsed.data.token ?? body.token,
+      inboundTokenHash: this.hashPeerToken(inboundForPeer),
+    };
     await this.upsertPeer(record);
     return { id: record.id, name: record.name, url };
   }
@@ -1731,13 +1807,15 @@ export class PeerManager {
     if (!link) throw new HttpError(404, `No peer "${key}".`);
     this.closeLink(link);
     this.links.delete(link.id);
-    // With nobody left who should know it, the old token stops working. Otherwise it is shared with the others.
-    const rotated = this.links.size === 0;
+    // Rotate the pairing token whenever no legacy shared-token peers remain, so a removed device can never re-register.
+    const allPerPeer = [...this.links.values()].every((l) => Boolean(l.record.inboundTokenHash));
+    const rotated = this.links.size === 0 || allPerPeer;
     if (rotated) {
       this.token = randomBytes(32).toString('base64url');
       this.guard.token = this.token;
       this.config.peerToken = this.token;
     }
+    await this.deps.onPeerRemoved?.(link.id).catch(() => {});
     await this.savePeers();
     this.notify();
     return { removed: link.record.name, rotated };

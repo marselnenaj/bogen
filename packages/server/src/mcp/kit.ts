@@ -25,9 +25,13 @@ export interface Session {
    * own branch tools or file_open. A write after someone else checked out another branch is refused, never mixed in.
    */
   branchPins?: Map<string, string>;
+  /** Whether this session is connected directly from this machine (never via reverse proxy or remote listener). */
+  local?: boolean;
   /** Whether this session asked palette_suggest, so that tokens_set can point to it once colours are set without it. */
   paletteSuggested?: boolean;
 }
+
+const LOOPBACK_HOSTS = new Set<string | undefined>([undefined, '127.0.0.1', 'localhost', '::1']);
 
 /**
  * Which branch each MCP session last wrote to in a loaded file, and when: to keep one agent from switching another's
@@ -222,7 +226,7 @@ export class ToolContext {
   }
 
   /** Refuses a write when the file was checked out to another branch since this session started on its own. */
-  private assertOnBranch(room: Room): void {
+  assertOnBranch(room: Room): void {
     // A file brought into a theme project as a branch is kept as it was: its work continues in that branch.
     const into = room.doc.meta.get('consolidatedInto') as { fileId?: string; branchId?: string } | undefined;
     if (into?.fileId && this.app.storage.get(into.fileId)) throw new Error(`This file was brought into the theme ${this.app.storage.get(into.fileId)!.name} (${into.fileId}) as its branch ${into.branchId}, and is kept as it was. Nothing was changed. Continue there: file_open ${into.fileId}, then design_branch_switch ${into.branchId} if the person wants that version.`);
@@ -279,6 +283,13 @@ export class ToolContext {
     return this.session.runId ? this.app.runs.intentOf(this.session.runId) : undefined;
   }
 
+  /** Ensures both the server listener and the MCP session originate on this machine (blocks remote/proxied callers). */
+  requireLocal(message = 'This tool works only on a server that listens on this machine alone.'): void {
+    if (!LOOPBACK_HOSTS.has(this.app.options.host) || this.session.local === false) {
+      throw new Error(message);
+    }
+  }
+
   /** Runs edits as one undoable step attributed to this agent. */
   write<T>(room: Room, fn: () => T): T {
     if (this.session.scope === 'critique' && !CRITIQUE_WRITES.has(this.tool)) throw new Error(`This ${this.session.runId ? 'run is a critique' : 'session is a reviewer'}: it reads and comments, and changes nothing. Leave a comment with your suggestion instead.`);
@@ -290,9 +301,12 @@ export class ToolContext {
     if (!rooms) sessionRooms.set(this.session, (rooms = new Set()));
     rooms.add(room);
     const manager = room.undoManagerFor(this.agent);
-    this.wrote = true;
     const rev = REVISION_TOOLS.has(this.tool) ? undefined : this.revision(room);
-    if (!rev || rev.intent === 'new_page') return room.doc.transact(fn, agentOrigin(this.agent));
+    if (!rev || rev.intent === 'new_page') {
+      const out = room.doc.transact(fn, agentOrigin(this.agent));
+      this.wrote = true;
+      return out;
+    }
     // Inside a revision: every layer this call touches must be one of its copies, or new inside one.
     const allowed = revisionScope(room.doc, rev);
     const touched = new Set<string>();
@@ -301,6 +315,7 @@ export class ToolContext {
       for (const id of touchedLayers(room.doc, tr)) touched.add(id);
       for (const s of touchedShared(room.doc, tr)) shared.add(s);
     };
+    const undoDepthBefore = manager.undoStack.length;
     room.doc.y.on('afterTransaction', watch);
     let out: T;
     try {
@@ -310,10 +325,11 @@ export class ToolContext {
     }
     const refused = revisionRefusal(room.doc, rev, allowed, touched, shared);
     if (refused) {
-      // Taken back as the one step it was (captureTimeout 0), before anyone else sees a half-applied change.
-      if (manager.canUndo()) manager.undo();
+      // Taken back as the one step it was (captureTimeout 0), only if this transaction pushed onto the undo stack.
+      if (manager.undoStack.length > undoDepthBefore && manager.canUndo()) manager.undo();
       throw new Error(refused);
     }
+    this.wrote = true;
     return out!;
   }
 

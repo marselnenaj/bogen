@@ -140,7 +140,10 @@ export function choiceProblem(runner: RunnerId, choice: RunChoice): string | nul
     if (!MODEL_ID.test(choice.model)) return 'That is not a model id a CLI takes.';
     if (traits.models === 'cli-default') return `${traits.label} runs use the model set up in ${traits.label} itself: Bogen has no per-run model switch for it. Choose the CLI default, or change the model in ${traits.label}.`;
   }
-  if (choice.effort && choice.effort !== CLI_DEFAULT && !traits.efforts) return `${traits.label} runs take no effort setting from Bogen. Choose the CLI default.`;
+  if (choice.effort && choice.effort !== CLI_DEFAULT) {
+    if (!EFFORT_ID.test(choice.effort)) return 'That is not an effort level a CLI takes.';
+    if (!traits.efforts) return `${traits.label} runs take no effort setting from Bogen. Choose the CLI default.`;
+  }
   return null;
 }
 

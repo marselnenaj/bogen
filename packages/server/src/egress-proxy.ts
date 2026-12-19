@@ -3,6 +3,7 @@ import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { connect, isIP, type AddressInfo, type Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { isPrivateAddress } from './net-guard.ts';
+import { keepToOwnUser } from './local-user.ts';
 
 /**
  * The headless browser's only way out. Chromium is started with `--proxy-server` pointing here, so it never resolves a
@@ -80,6 +81,7 @@ export class EgressProxy {
     server.on('upgrade', (_req, socket: Duplex) => socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n'));
     server.on('clientError', (_err, socket) => socket.destroy());
     server.maxConnections = this.maxConnections;
+    keepToOwnUser(server);
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
       server.listen(0, '127.0.0.1', () => resolve());

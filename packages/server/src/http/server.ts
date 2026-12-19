@@ -103,7 +103,7 @@ import { handleFolders } from './folder-routes.ts';
 import { handleDesignBranches } from './branch-routes.ts';
 import { handleTomacco } from './tomacco-routes.ts';
 import { handleVoiceRoute, voiceNotes } from '../voice.ts';
-import { callPreferences, handleCallRoute } from '../speech/call.ts';
+import { callPreferences, callSpeech, handleCallRoute } from '../speech/call.ts';
 import { handlePublishRoute } from './publish-routes.ts';
 import { Publisher } from '../publish.ts';
 import { ghCli, type GhCli } from '../publish-github.ts';
@@ -495,17 +495,18 @@ export class BogenServer {
     this.renderer.launchGuard = () => (this.memoryGauge.level() === 'critical' ? `This computer is very low on memory (${this.memoryGauge.describe()}), so Bogen does not start its browser now. Close something, then try again.` : null);
     this.runs = new Runs(this.hub, () => ({ url: `${this.localUrl()}/mcp`, token: options.token }), (end) => {
       this.live.runEnded(end.runId);
-      void this.pulls.runEnded(end);
+      void this.pulls.runEnded(end).catch(() => {});
       this.fileEvents.append(end.fileId, 'agent_finished', { source: 'agent', actor: end.runner }, { agent: end.runner, run_id: end.runId, status: end.status, ...(end.error ? { error: end.error.slice(0, 500) } : {}), ...(end.threadId ? { thread_id: end.threadId } : {}) });
       this.commentRuns.runEnded(end);
       void this.incomingCalls.runEnded(end).catch((e) => console.error(`bogen: incoming call for run ${end.runId}: ${errorMessage(e)}`));
       this.clientRuns.runEnded(end);
       this.races.runEnded(end);
-      void this.brands.runEnded(end);
+      void this.brands.runEnded(end).catch(() => {});
       this.brandEditions.runEnded(end);
-      void this.commitRun(end);
+      void this.commitRun(end).catch(() => {});
       void settleRunRevision(this, end).catch((e) => console.error(`bogen: revision of run ${end.runId}: ${errorMessage(e)}`));
     });
+    this.runs.home = options.home;
     this.scores = new ScoreHistory(options.home);
     this.brands = new Brands({ storage: this.storage, rooms: this.rooms, hub: this.hub, fileEvents: this.fileEvents, renderer: this.renderer, scores: this.scores, peers: () => this.peers, forgetFile: (id) => { this.fileEvents.forget(id); this.commentRuns.forget(id); this.away.forget(id); this.peers.conflicts.forget(id); this.races?.forget(id); void this.history.forget(id); void this.conversations.forget(id); void this.replyTargets.forget(id); void this.runSummaries?.forget(id); } });
     this.brandsFromUrl = new BrandsFromUrl(this);
@@ -675,6 +676,7 @@ export class BogenServer {
       shareCursors: () => this.runSettings.get().shareCursors,
       timelineSync: () => this.timelineSync,
       remoteRuns: (peer, req, res, parts) => this.remoteRuns.handlePeer(peer, req, res, parts),
+      onPeerRemoved: (deviceId) => this.remoteRuns.forgetPeer(deviceId),
       phoneUrl: () => (this.phone.listening ? this.phone.url : null),
       teams: () => this.teams,
       createTailnetServer: () => {
@@ -835,6 +837,7 @@ export class BogenServer {
     this.pulls.close();
     this.remoteRuns.close();
     this.runs.close();
+    await callSpeech(this).endTalk().catch(() => {});
     await this.history.close();
     await this.conversations.close();
     await this.traces.flush();
@@ -874,15 +877,23 @@ export class BogenServer {
   async deleteFile(id: string): Promise<void> {
     this.requireFile(id);
     await this.peers.recordDelete(id);
+    const timer = this.thumbTimers.get(id);
+    if (timer) { clearTimeout(timer); this.thumbTimers.delete(id); }
+    this.thumbQueue.delete(id);
+    this.thumbBacklog.delete(id);
+    for (const run of this.runs.list()) if (run.fileId === id) this.runs.stop(run.id);
+    this.races.forget(id);
     this.rooms.drop(id);
     this.fileEvents.forget(id);
     this.commentRuns.forget(id);
     this.away.forget(id);
     this.peers.conflicts.forget(id);
-    void this.history.forget(id);
-    void this.conversations.forget(id);
-    void this.replyTargets.forget(id);
-    void this.runSummaries.forget(id);
+    await Promise.all([
+      this.history.forget(id).catch(() => {}),
+      this.conversations.forget(id).catch(() => {}),
+      this.replyTargets.forget(id).catch(() => {}),
+      this.runSummaries.forget(id).catch(() => {}),
+    ]);
     await this.timeline.forget(id);
     await this.commits.forget(id);
     await this.screenPreviews.remove(id);
@@ -1047,7 +1058,12 @@ export class BogenServer {
   private async onRequest(req: IncomingMessage, res: ServerResponse, guard: GuardOptions = this.guard): Promise<void> {
     const refused = pathRefusal(req.url);
     if (refused) return sendJson(res, 400, { error: refused });
-    const url = new URL(req.url ?? '/', 'http://bogen.invalid');
+    let url: URL;
+    try {
+      url = new URL(req.url ?? '/', 'http://bogen.invalid');
+    } catch {
+      return sendJson(res, 400, { error: 'Malformed request URL.' });
+    }
     if (guard.phone) return this.onPhoneRequest(req, res, url, guard);
     if (isPeerPath(url.pathname)) return this.peers.handleHttp(req, res, url);
     try {
@@ -1106,7 +1122,7 @@ export class BogenServer {
   private async route(req: IncomingMessage, res: ServerResponse, url: URL, guard: GuardOptions): Promise<void> {
     const path = url.pathname;
     const method = req.method ?? 'GET';
-    if (path === '/mcp') return this.mcp.handle(req, res, (limit = MCP_LIMIT) => readBody(req, limit));
+    if (path === '/mcp') return this.mcp.handle(req, res, (limit = MCP_LIMIT) => readBody(req, limit), fromThisDevice(req, guard));
     const liveMcp = /^\/live-mcp\/([\w-]{20,64})$/.exec(path);
     if (liveMcp) {
       // Started by this server, for one run, on this machine. Nothing a page can send gets past the Origin rule before this.
@@ -1491,6 +1507,7 @@ export class BogenServer {
         return sendJson(res, 201, await rebuildRun(this, await jsonBody(req, RebuildBody)));
       }
       if (b && c === 'stop' && method === 'POST') {
+        if (!fromOwner(req, guard)) throw new HttpError(403, 'Runs are stopped only by the person on this device, or on a phone paired with it.');
         const gentle = url.searchParams.get('gentle') === '1';
         if (!this.runs.stop(b, gentle) && !(await this.remoteRuns.stop(b).catch((e) => { throw new HttpError(502, errorMessage(e)); }))) throw new HttpError(404, 'No such run is active.');
         return sendJson(res, 200, { ok: true });
@@ -1551,6 +1568,7 @@ export class BogenServer {
     // a phone or another computer picks from its own browser's languages.
     if (a === 'language' && !b && method === 'GET') return sendJson(res, 200, fromThisDevice(req, guard) ? await platformLanguage() : NO_PLATFORM_LANGUAGE);
     if (a === 'omarchy' && b === 'reload' && method === 'POST') {
+      if (!fromThisDevice(req, guard)) throw new HttpError(403, 'Only from this machine.');
       await this.omarchy?.reload();
       return sendJson(res, 200, { ok: true });
     }
@@ -1576,7 +1594,7 @@ export class BogenServer {
     const room = await this.rooms.get(fileId);
     const { doc } = room;
     const plan = planModeCapture(doc, options);
-    const capture = await capturePage(this.renderer, this.storage, doc, { ...options, allowLocal: options.allowLocal ?? true, ...(plan ? { liveTokens: true } : {}) });
+    const capture = await capturePage(this.renderer, this.storage, doc, { ...options, allowLocal: options.allowLocal ?? false, ...(plan ? { liveTokens: true } : {}) });
     const modes = plan ? fillMode(doc, plan, capture, origin) : undefined;
     let pageId = options.pageId;
     if (!pageId && options.pageName) pageId = doc.getPages().find((p) => p.name === options.pageName)?.id ?? doc.createPage(options.pageName, origin);
@@ -1641,38 +1659,42 @@ export class BogenServer {
 
   private onUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer, guard: GuardOptions = this.guard): void {
     const refuse = (status: number, message: string) => {
-      socket.end(`HTTP/1.1 ${status} ${message}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+      if (!socket.destroyed) socket.end(`HTTP/1.1 ${status} ${message}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
     };
     socket.on('error', () => socket.destroy());
-    if (pathRefusal(req.url)) return refuse(400, 'Bad Request');
-    const url = new URL(req.url ?? '/', 'http://bogen.invalid');
-    let phone: PhoneDevice | null = null;
-    if (guard.phone) {
-      const verdict = this.phone.check(req, url);
-      if (!verdict.ok) return refuse(verdict.status, verdict.status === 401 ? 'Unauthorized' : verdict.status === 503 ? 'Service Unavailable' : 'Forbidden');
-      if (phoneRefusedPath(url.pathname) || !verdict.device) return refuse(403, 'Forbidden');
-      phone = verdict.device;
-    } else {
-      if (isPeerPath(url.pathname)) return this.peers.handleUpgrade(req, socket, head, url);
-      const verdict = checkRequest(req, guard, url);
-      if (!verdict.ok) return refuse(verdict.status, verdict.status === 401 ? 'Unauthorized' : 'Forbidden');
-    }
-    const accepted = (ws: WebSocket) => {
-      if (phone) this.phone.attach(phone, ws);
-    };
-    if (url.pathname === '/events') {
-      const onThisMachine = !phone && fromThisDevice(req, guard);
+    try {
+      if (pathRefusal(req.url)) return refuse(400, 'Bad Request');
+      const url = new URL(req.url ?? '/', 'http://bogen.invalid');
+      let phone: PhoneDevice | null = null;
+      if (guard.phone) {
+        const verdict = this.phone.check(req, url);
+        if (!verdict.ok) return refuse(verdict.status, verdict.status === 401 ? 'Unauthorized' : verdict.status === 503 ? 'Service Unavailable' : 'Forbidden');
+        if (phoneRefusedPath(url.pathname) || !verdict.device) return refuse(403, 'Forbidden');
+        phone = verdict.device;
+      } else {
+        if (isPeerPath(url.pathname)) return this.peers.handleUpgrade(req, socket, head, url);
+        const verdict = checkRequest(req, guard, url);
+        if (!verdict.ok) return refuse(verdict.status, verdict.status === 401 ? 'Unauthorized' : 'Forbidden');
+      }
+      const accepted = (ws: WebSocket) => {
+        if (phone) this.phone.attach(phone, ws);
+      };
+      if (url.pathname === '/events') {
+        const onThisMachine = !phone && fromThisDevice(req, guard);
+        this.sockets.handleUpgrade(req, socket, head, (ws) => {
+          accepted(ws);
+          this.hub.add(ws, onThisMachine);
+        });
+        return;
+      }
+      const match = /^\/sync\/([^/]+)$/.exec(url.pathname);
+      if (!match || !FILE_ID.test(match[1]!) || !this.storage.get(match[1]!)) return refuse(404, 'Not Found');
       this.sockets.handleUpgrade(req, socket, head, (ws) => {
         accepted(ws);
-        this.hub.add(ws, onThisMachine);
+        void this.rooms.connect(ws, match[1]!);
       });
-      return;
+    } catch {
+      refuse(400, 'Bad Request');
     }
-    const match = /^\/sync\/([^/]+)$/.exec(url.pathname);
-    if (!match || !FILE_ID.test(match[1]!) || !this.storage.get(match[1]!)) return refuse(404, 'Not Found');
-    this.sockets.handleUpgrade(req, socket, head, (ws) => {
-      accepted(ws);
-      void this.rooms.connect(ws, match[1]!);
-    });
   }
 }

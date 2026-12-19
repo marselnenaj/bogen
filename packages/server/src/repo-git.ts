@@ -70,7 +70,7 @@ export async function repoInfo(dir: string): Promise<RepoInfo> {
   const remotes = (await git(top, ['remote'])).split('\n').map((r) => r.trim()).filter(Boolean);
   const upstream = branch !== 'HEAD' ? (await git(top, ['config', '--get', `branch.${branch}.remote`]).catch(() => '')).trim() : '';
   const remote = upstream && remotes.includes(upstream) ? upstream : remotes.includes('origin') ? 'origin' : remotes[0] ?? null;
-  const remoteUrl = remote ? (await git(top, ['remote', 'get-url', remote]).catch(() => '')).trim() || null : null;
+  const remoteUrl = remote && /^[A-Za-z0-9_][\w.-]{0,99}$/.test(remote) ? (await git(top, ['remote', 'get-url', '--', remote]).catch(() => '')).trim() || null : null;
   return { top, branch, head, remote, remoteUrl };
 }
 
@@ -132,8 +132,8 @@ export async function diffText(dir: string, base: string, head: string, limit = 
 /** Pushes one branch to the remote, with the person's own credentials. Never with force. */
 export async function pushBranch(dir: string, remote: string, branch: string): Promise<void> {
   if (!isBranchName(branch)) throw new HttpError(400, `"${branch}" is not a branch name.`);
-  if (!/^[\w.-]{1,100}$/.test(remote)) throw new HttpError(400, `"${remote}" is not a remote.`);
-  await git(dir, ['push', '--no-verify', '--set-upstream', remote, `refs/heads/${branch}:refs/heads/${branch}`]);
+  if (!/^[A-Za-z0-9_][\w.-]{0,99}$/.test(remote)) throw new HttpError(400, `"${remote}" is not a remote.`);
+  await git(dir, ['push', '--no-verify', '--set-upstream', '--', remote, `refs/heads/${branch}:refs/heads/${branch}`]);
 }
 
 /** `owner/name` and the web address of a GitHub remote, for links to files on the branch. */

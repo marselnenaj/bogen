@@ -49,9 +49,9 @@ const BranchBody = z.object({ name: z.string().trim().min(1).max(120) });
 const GitBody = z.object({ action: z.enum(['init', 'commit', 'log', 'restore']), dir: z.string().max(1000).optional(), message: z.string().max(2000).optional(), author: z.string().max(80).optional(), rev: z.string().max(200).optional(), limit: z.number().int().min(1).max(1000).optional() });
 const FolderBody = z.object({ name: z.string().trim().min(1).max(200), content: z.unknown(), brand: z.object({ name: z.string().trim().min(1).max(200), content: z.unknown() }).optional() });
 
-/** A person's token first, then one from the environment, then a saved one. Only this machine can use a saved one. */
+/** A person's token first, then local environment/saved tokens (never exposed to remote callers). */
 export async function figmaToken(app: BogenServer, given: string | undefined, local: boolean): Promise<string> {
-  const token = given ?? process.env.FIGMA_TOKEN ?? (local ? (await app.storage.readConfig()).figmaToken : undefined);
+  const token = given ?? (local ? (process.env.FIGMA_TOKEN ?? (await app.storage.readConfig()).figmaToken) : undefined);
   if (!token) throw new HttpError(400, 'A Figma personal access token is needed. Make one in Figma under Settings, Security, with the file_content:read scope.');
   return token;
 }

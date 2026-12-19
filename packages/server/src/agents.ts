@@ -583,6 +583,7 @@ export class Runs {
   private lastRunOf = new Map<string, string>();
   /** Runs on their way, by a key per file (or per lane of a race), with their runner. */
   private starting = new Map<string, RunnerId>();
+  private ephemeralSessionRoot: string | null = null;
   private versions: { at: number; list: Promise<RunnerInfo[]> } | null = null;
   observer?: RunObserver;
   /** Fills in what every run gets, whatever started it. */
@@ -592,6 +593,8 @@ export class Runs {
   /** What a run answered in its comment thread since it started, for the nudge. */
   replyOf?: (req: RunRequest, agent: string, since: number) => Promise<string | undefined>;
   private closed = false;
+  /** Owner-only home folder for persistent call-session working directories (never world-writable /tmp). */
+  home?: string;
   /** Closes the MCP sessions a run opened, once it ended. Set by the server to its gateway. */
   revoke?: (runId: string) => void;
   /** Version and capability probes of the newer runners, shared with the run settings. */
@@ -776,23 +779,42 @@ export class Runs {
     const req: RunRequest = resumes ? { ...kept, resumeSession: session, context: undefined } : kept;
 
     const runId = newId();
-    if (prepared.conversationId) this.lastRunOf.set(`${prepared.fileId}|${prepared.conversationId}`, runId);
+    if (prepared.conversationId) {
+      if (this.lastRunOf.size >= 200) { const oldest = this.lastRunOf.keys().next().value; if (oldest !== undefined) this.lastRunOf.delete(oldest); }
+      this.lastRunOf.set(`${prepared.fileId}|${prepared.conversationId}`, runId);
+    }
     const dir = await mkdtemp(join(tmpdir(), 'bogen-run-'));
-    // Claude Code keeps a session by the folder it ran in, so the runs of one call share an (empty) folder of their own.
-    const cwd = callKey ? join(tmpdir(), `bogen-call-${prepared.conversationId!}`) : dir;
-    if (callKey) await mkdir(cwd, { recursive: true, mode: 0o700 });
+    let cwd = dir;
     const endpoint = this.endpoint();
     const configPath = join(dir, 'mcp.json');
-    const headers = canvasRunHeaders(agentName(req), req.fileId, runId);
-    if (endpoint.token) headers.Authorization = `Bearer ${endpoint.token}`;
-    const servers = req.live ? { files: { type: 'http', url: req.live.mcpUrl, headers: endpoint.token ? { Authorization: `Bearer ${endpoint.token}` } : {} } } : { bogen: { type: 'http', url: endpoint.url, headers } };
-    await writeFile(configPath, JSON.stringify({ mcpServers: servers }), { mode: 0o600 });
-    // Codex reads images from files. They sit in the run's own folder, which goes when the run ends.
     const images: string[] = [];
-    for (const [i, image] of (req.images ?? []).entries()) {
-      const path = join(dir, `image-${i + 1}.${IMAGE_EXT[image.mime] ?? 'png'}`);
-      await writeFile(path, image.data, { mode: 0o600 });
-      images.push(path);
+    try {
+      // Claude Code keeps a session by the folder it ran in; store it inside owner-only $BOGEN_HOME (or an unpredictable 0700 root when no home is configured).
+      if (callKey) {
+        const safeConv = prepared.conversationId!.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
+        const sessionsRoot = this.home
+          ? join(this.home, 'run-sessions')
+          : (this.ephemeralSessionRoot ??= await mkdtemp(join(tmpdir(), 'bogen-call-root-')));
+        await mkdir(sessionsRoot, { recursive: true, mode: 0o700 });
+        cwd = join(sessionsRoot, safeConv);
+        await mkdir(cwd, { recursive: true, mode: 0o700 });
+        const { lstat } = await import('node:fs/promises');
+        const st = await lstat(cwd);
+        if (st.isSymbolicLink() || !st.isDirectory()) throw new Error('Refusing symlinked run session directory.');
+      }
+      const headers = canvasRunHeaders(agentName(req), req.fileId, runId);
+      if (endpoint.token) headers.Authorization = `Bearer ${endpoint.token}`;
+      const servers = req.live ? { files: { type: 'http', url: req.live.mcpUrl, headers: endpoint.token ? { Authorization: `Bearer ${endpoint.token}` } : {} } } : { bogen: { type: 'http', url: endpoint.url, headers } };
+      await writeFile(configPath, JSON.stringify({ mcpServers: servers }), { mode: 0o600 });
+      // Codex reads images from files. They sit in the run's own folder, which goes when the run ends.
+      for (const [i, image] of (req.images ?? []).entries()) {
+        const path = join(dir, `image-${i + 1}.${IMAGE_EXT[image.mime] ?? 'png'}`);
+        await writeFile(path, image.data, { mode: 0o600 });
+        images.push(path);
+      }
+    } catch (err) {
+      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+      throw err;
     }
     const about: ActiveRun = {
       id: runId, fileId: req.fileId, runner: req.runner, agent: agentName(req), title: (req.title || req.prompt).replace(/\s+/g, ' ').trim().slice(0, 200), startedAt: Date.now(),
@@ -970,6 +992,11 @@ export class Runs {
           }
           emit({ kind: 'text', text: '\n\nBogen: nothing was changed, so it was asked once more to do what you asked.\n\n' });
           launch(continuation);
+        }).catch((e) => {
+          const msg = errorMessage(e);
+          emit({ kind: 'error', text: msg });
+          emit({ kind: 'done', text: msg });
+          end('failed', msg);
         });
       };
       child.on('error', (e) => finish(null, e));
@@ -999,6 +1026,7 @@ export class Runs {
     const run = this.runs.get(runId);
     if (!run) return false;
     run.stopped = true;
+    if (run.killTimer) { clearTimeout(run.killTimer); run.killTimer = undefined; }
     // Its MCP access ends now, before the process is asked to go: nothing it still sends can change the file.
     this.revoke?.(runId);
     if (gentle) {
@@ -1031,8 +1059,14 @@ export class Runs {
     this.closed = true;
     for (const run of this.runs.values()) {
       run.stopped = true;
+      if (run.killTimer) { clearTimeout(run.killTimer); run.killTimer = undefined; }
       this.revoke?.(run.id);
       this.signal(run, 'SIGKILL');
+    }
+    if (this.ephemeralSessionRoot) {
+      const root = this.ephemeralSessionRoot;
+      this.ephemeralSessionRoot = null;
+      void rm(root, { recursive: true, force: true }).catch(() => undefined);
     }
   }
 }

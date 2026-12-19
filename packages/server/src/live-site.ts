@@ -116,6 +116,12 @@ class LiveSite {
     const host = (req.headers.host ?? '').toLowerCase();
     if (host !== `127.0.0.1:${this.port}` && host !== `localhost:${this.port}`) return 'This Host is not allowed.';
     if (req.headers['sec-fetch-site'] === 'cross-site') return 'Cross-site requests are not allowed.';
+    const origin = req.headers.origin;
+    if (typeof origin === 'string' && origin.length > 0) {
+      const lower = origin.toLowerCase();
+      const allowedProxy = lower === `http://127.0.0.1:${this.port}` || lower === `http://localhost:${this.port}`;
+      if (!allowedProxy) return 'This Origin is not allowed.';
+    }
     return null;
   }
 

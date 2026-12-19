@@ -29,6 +29,7 @@ export function registerReplayTools(define: ToolDefiner): void {
     overwrite: z.boolean().default(false).describe('With path: replace a file that is already there.'),
     file_id: fileIdArg,
   }, async ({ format, page_id, from, to, run, speed, max_idle, width, height, fps, captions, cursors, camera, path: given, overwrite, file_id }, ctx) => {
+    ctx.requireLocal('replay_export writes to disk and works only on a server that listens on this machine alone.');
     const room = await ctx.room(file_id);
     const pageId = ctx.page(room, page_id);
     const exportRoot = ctx.app.exportDir ?? process.env.BOGEN_EXPORT_DIR ?? join(homedir(), 'Downloads', 'Bogen');

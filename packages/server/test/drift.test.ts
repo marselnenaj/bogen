@@ -52,7 +52,7 @@ describe('drift', () => {
     base = `http://127.0.0.1:${(site.address() as AddressInfo).port}/`;
     h = await startServer();
     fileId = h.server.storage.create('Couchette').id;
-    artboard = (await h.server.capturePageInto(fileId, { url: base, width: 1000, colorScheme: 'light', name: 'Home' })).nodeId;
+    artboard = (await h.server.capturePageInto(fileId, { url: base, width: 1000, colorScheme: 'light', name: 'Home', allowLocal: true })).nodeId;
   }, 60_000);
 
   afterAll(async () => {

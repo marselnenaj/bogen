@@ -14,7 +14,7 @@ async function screenFrom(ctx: ToolContext, bundle: string | undefined, device: 
   if (bundle && device) throw new Error('Give either bundle or device.');
   if (!bundle && !device) return null;
   // The disk and the devices are this computer's. A team server reads neither for anyone.
-  if (!LOOPBACK.has(ctx.app.options.host)) throw new Error('bundle and device work only on a server that listens on this machine alone.');
+  ctx.requireLocal('bundle and device work only on a server that listens on this machine alone.');
   return bundle ? readBundle(bundle) : exportLive(device!, platform);
 }
 
@@ -32,7 +32,7 @@ export function registerTomaccoTools(define: ToolDefiner): void {
   define('tomacco_status', { description: 'Whether a real app screen can be taken from Tomacco on this computer now, before tomacco_import or tomacco_compare with device: state is ready (with the running emulators, devices or virtual iPhone it sees), no-device (Tomacco is installed but nothing is running; steps are the next steps of tomaccoctl doctor, each with the command that does it and ask_first when the person must agree first, such as a 5 GB SDK download), or missing (tomaccoctl is not installed; fix is its install line). Reads only: Bogen never runs these commands, and never builds, installs or starts an app. To build and run the app, use Tomacco\'s own tools (project.run, job.wait) if they are connected, or tell the person the command. Kept for a minute; fresh asks again.', readOnly: true }, {
     fresh: z.boolean().default(false).describe('Ask Tomacco again instead of the answer of the last minute.'),
   }, async ({ fresh }, ctx) => {
-    if (!LOOPBACK.has(ctx.app.options.host)) throw new Error('Tomacco is asked only on a server that listens on this machine alone.');
+    ctx.requireLocal('Tomacco is asked only on a server that listens on this machine alone.');
     const status = await tomaccoStatus({ fresh });
     return {
       state: status.state, version: status.version, devices: status.devices,

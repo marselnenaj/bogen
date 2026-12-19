@@ -516,7 +516,7 @@ Modes: append (default) adds to the end of target_id. prepend adds to its start.
     }
     let bytes: Buffer;
     if (path) {
-      if (!LOOPBACK.has(ctx.app.options.host)) throw new Error('path works only on a server that listens on this machine alone. Send the file as data_base64.');
+      ctx.requireLocal('path works only on a server that listens on this machine alone. Send the file as data_base64.');
       bytes = await readLocalImage(path, MAX_FILE);
     } else {
       if (!mime_type) throw new Error('data_base64 needs mime_type, such as image/png, image/jpeg, image/webp or image/svg+xml.');

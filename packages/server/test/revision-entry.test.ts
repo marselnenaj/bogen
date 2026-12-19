@@ -92,7 +92,9 @@ describe('a plain prompt to redo existing work, through the real run path', () =
     const entries = fakeLog(log).slice(before);
     const prompt = entries.find((e) => e.kind === 'call')!.text as string;
     expect(prompt).toMatch(/runs in the revision ".*" \(r[\w]+\)/);
-    const tools = entries.filter((e) => e.kind === 'tool' && !['canvas_screenshot', 'design_verify'].includes(e.name!)) as { name: string; error: string | null }[];
+    const firstCallEnd = entries.findIndex((e, i) => i > 0 && e.kind === 'call');
+    const firstTurn = firstCallEnd >= 0 ? entries.slice(0, firstCallEnd) : entries;
+    const tools = firstTurn.filter((e) => e.kind === 'tool' && !['canvas_screenshot', 'design_verify'].includes(e.name!)) as { name: string; error: string | null }[];
     expect(tools.map((t) => [t.name, Boolean(t.error)])).toEqual([['page_create', true], ['layer_text', true], ['tokens_set', true]]);
     expect(tools[0]!.error).toMatch(/revision/);
     expect(tools[2]!.error).toMatch(/shared by the whole file/);

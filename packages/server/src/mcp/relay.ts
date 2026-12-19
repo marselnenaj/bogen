@@ -101,8 +101,26 @@ export async function runRelay(options: RelayOptions): Promise<void> {
       if (inFlight.has(previous)) retired.add(previous);
       else void end(previous);
       if (handshaken) {
-        const done = new Promise<string | undefined>((resolve) => {
-          replayDone = resolve;
+        const done = new Promise<string | undefined>((resolve, reject) => {
+          const timer = setTimeout(() => {
+            replayDone = null;
+            reject(new Error('Timed out waiting for MCP session replay.'));
+          }, 15_000);
+          timer.unref();
+          replayDone = (ver) => {
+            clearTimeout(timer);
+            replayDone = null;
+            resolve(ver);
+          };
+          const prevOnClose = http.onclose;
+          http.onclose = () => {
+            clearTimeout(timer);
+            if (replayDone) {
+              replayDone = null;
+              reject(new Error('MCP connection closed during replay.'));
+            }
+            prevOnClose?.();
+          };
         });
         await send({ ...initialize!, id: REPLAY_ID } as JSONRPCMessage);
         const version = await done;
@@ -169,7 +187,13 @@ export async function runRelay(options: RelayOptions): Promise<void> {
   const shutdown = async (drain: boolean) => {
     if (ending) return;
     ending = true;
-    while (drain && pending.size) await Promise.allSettled([...pending]);
+    if (drain && pending.size) {
+      const deadline = new Promise<void>((r) => { const t = setTimeout(r, 10_000); t.unref(); });
+      while (pending.size) {
+        const done = await Promise.race([Promise.allSettled([...pending]).then(() => true), deadline.then(() => false)]);
+        if (!done) break;
+      }
+    }
     closing = true;
     await http.terminateSession().catch(() => {});
     await http.close().catch(() => {});

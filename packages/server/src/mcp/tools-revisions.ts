@@ -39,18 +39,20 @@ Returns the copy of every artboard and, per copy, which copy layer stands for wh
     file_id: fileIdArg,
   }, async ({ intent, name, page_id, node_ids, references, file_id }, ctx) => {
     const room = await ctx.room(file_id);
+    if (ctx.session.scope === 'critique') throw new Error('This session is a critique/reviewer: it reads and comments, and changes nothing.');
+    ctx.assertOnBranch(room);
     const runIntent = ctx.runIntent();
     if (intent === 'new_page' && runIntent && runIntent !== 'new_page') throw new Error('This run was not asked for a new page, so it cannot open one through a revision either. Redo the existing artboards (intent revise), or tell the person they can ask for a new page with New page in the prompt bar.');
     // Named artboards say which page; otherwise the session's page.
     const ofNodes = !page_id && node_ids?.length ? room.doc.pageOf(node_ids[0]!) : undefined;
     const pageId = ctx.page(room, page_id ?? ofNodes);
     room.undoManagerFor(ctx.agent);
-    ctx.wrote = true;
     const conversation = ctx.session.runId ? ctx.app.runs.conversationOf(ctx.session.runId) : undefined;
     const rev = await startRevision(ctx.app, room, {
       intent, name, pageId, ...(node_ids?.length ? { targets: node_ids } : {}), by: ctx.agent, ...(ctx.session.runId ? { runId: ctx.session.runId } : {}),
       ...(conversation ? { conversation } : {}), ...(references?.length ? { references } : {}), origin: agentOrigin(ctx.agent),
     });
+    ctx.wrote = true;
     ctx.session.revision = { fileId: room.id, id: rev.id };
     ctx.touch(rev.copies);
     if (rev.intent === 'new_page') ctx.page(room, rev.pageId);
@@ -76,10 +78,13 @@ Returns the copy of every artboard and, per copy, which copy layer stands for wh
     file_id: fileIdArg,
   }, async ({ revision_id, resolve, file_id }, ctx) => {
     const room = await ctx.room(file_id);
+    if (ctx.session.scope === 'critique') throw new Error('This session is a critique/reviewer: it reads and comments, and changes nothing.');
+    ctx.assertOnBranch(room);
     room.undoManagerFor(ctx.agent);
-    ctx.wrote = true;
     try {
       const out = acceptRevision(room.doc, revision_id, ctx.agent, agentOrigin(ctx.agent), resolve);
+      ctx.wrote = true;
+      ctx.app.memory.refresh(room.id);
       if (ctx.session.revision?.id === revision_id) delete ctx.session.revision;
       ctx.touch(out.revision.targets);
       return { accepted: out.revision.id, artboards: out.revision.targets, kept_from_original: out.kept, moved_from_proposal: out.moved };
@@ -94,9 +99,11 @@ Returns the copy of every artboard and, per copy, which copy layer stands for wh
     file_id: fileIdArg,
   }, async ({ revision_id, file_id }, ctx) => {
     const room = await ctx.room(file_id);
+    if (ctx.session.scope === 'critique') throw new Error('This session is a critique/reviewer: it reads and comments, and changes nothing.');
+    ctx.assertOnBranch(room);
     room.undoManagerFor(ctx.agent);
-    ctx.wrote = true;
     const rev = discardRevision(room.doc, revision_id, ctx.agent, agentOrigin(ctx.agent));
+    ctx.wrote = true;
     if (ctx.session.revision?.id === revision_id) delete ctx.session.revision;
     return { discarded: rev.id, checkpoint: rev.checkpoint ?? null };
   });

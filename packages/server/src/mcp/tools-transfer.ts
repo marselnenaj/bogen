@@ -1,6 +1,6 @@
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { basename, dirname, extname, isAbsolute, join } from 'node:path';
+import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { getFontFaces, getInteractionRecords } from '@bogen/core';
 import { z } from 'zod';
 import { listDesignBranches } from '@bogen/core';
@@ -61,6 +61,7 @@ export function registerTransferTools(define: ToolDefiner): void {
     allow_hidden: z.boolean().default(false).describe('With path: allow a hidden folder. Only when the person asked for it.'),
     file_id: fileIdArg,
   }, async ({ brand, path, overwrite, allow_hidden, file_id }, ctx) => {
+    ctx.requireLocal('file_export writes to disk and works only on a server that listens on this machine alone.');
     const room = await ctx.room(file_id);
     return writeBogen(ctx, room.id, { brand, path, overwrite, allow_hidden });
   });
@@ -72,6 +73,7 @@ export function registerTransferTools(define: ToolDefiner): void {
     overwrite: z.boolean().default(false),
     allow_hidden: z.boolean().default(false),
   }, async ({ brand_id, format, path, overwrite, allow_hidden }, ctx) => {
+    ctx.requireLocal('brand_export writes to disk and works only on a server that listens on this machine alone.');
     ctx.app.brands.requireBrand(brand_id);
     if (format === 'design-md') return writeBrandDesignMd(ctx, brand_id, { path, overwrite, allow_hidden });
     return writeBogen(ctx, brand_id, { brand: true, path, overwrite, allow_hidden });
@@ -81,15 +83,23 @@ export function registerTransferTools(define: ToolDefiner): void {
     path: z.string().min(1).max(4096).describe('An absolute path to a .bogen file (~/ works).'),
     name: z.string().min(1).max(200).optional().describe('The new file\'s name. Leave out for the name of the .bogen file.'),
   }, async ({ path, name }, ctx) => {
+    ctx.requireLocal('file_import reads from disk and works only on a server that listens on this machine alone.');
     if (ctx.dryRun) throw new Error('file_import makes a file, so it does not run in a dry run.');
+    const exportRoot = ctx.app.exportDir ?? process.env.BOGEN_EXPORT_DIR ?? join(homedir(), 'Downloads', 'Bogen');
     const expanded = path === '~' || path.startsWith('~/') ? join(homedir(), path.slice(1)) : path;
-    if (!isAbsolute(expanded)) throw new Error('path must be absolute, such as /home/you/Downloads/site.bogen or ~/Downloads/site.bogen.');
-    if (extname(expanded).toLowerCase() !== '.bogen') throw new Error('Only .bogen files open here.');
-    const info = await stat(expanded).catch(() => null);
-    if (!info?.isFile()) throw new Error(`There is no file at ${expanded}.`);
+    if (!isAbsolute(expanded)) throw new Error('path must be absolute, such as /home/you/Downloads/page.bogen or ~/Downloads/page.bogen.');
+    const realTmp = await realpath(tmpdir()).catch(() => resolve(tmpdir()));
+    const realData = await realpath(ctx.app.storage.home).catch(() => resolve(ctx.app.storage.home));
+    const realTarget = await realpath(resolve(expanded)).catch(() => null);
+    const within = (root: string, target: string) => target === root || !relative(root, target).startsWith('..');
+    const inTmp = realTarget !== null && within(realTmp, realTarget) && !within(realData, realTarget);
+    const resolved = inTmp ? realTarget : await exportLocation(path, { exportRoot, dataDir: ctx.app.storage.home, hidden: false });
+    if (extname(resolved).toLowerCase() !== '.bogen') throw new Error('Only .bogen files open here.');
+    const info = await stat(resolved).catch(() => null);
+    if (!info?.isFile()) throw new Error(`There is no file at ${resolved}.`);
     if (info.size > BOGEN_LIMIT) throw new Error('This file is larger than 512 MB.');
     fileCreateGuard(ctx, name);
-    const out = await importBogen(ctx.app, await readFile(expanded), name ?? basename(expanded), agentOrigin(ctx.agent));
+    const out = await importBogen(ctx.app, await readFile(resolved), name ?? basename(resolved), agentOrigin(ctx.agent));
     if (out.file) ctx.session.fileId = out.file.id;
     return {
       ...(out.file ? { file_id: out.file.id, name: out.file.name } : {}),

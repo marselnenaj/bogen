@@ -112,6 +112,12 @@ export class RemoteRuns {
     this.app.hub.broadcast({ t: 'peers' });
   }
 
+  /** Removes a revoked peer from the remote-runs allowlist immediately. */
+  async forgetPeer(deviceId: string): Promise<void> {
+    if (!this.allowed.delete(deviceId)) return;
+    await atomicWrite(this.path, JSON.stringify({ allow: [...this.allowed] }), 0o600);
+  }
+
   private prune(): void {
     const now = Date.now();
     for (const [id, s] of this.served) if (s.endedAt && now - s.endedAt > KEEP_ENDED_MS) this.served.delete(id);

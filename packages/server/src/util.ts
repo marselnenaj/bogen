@@ -106,7 +106,7 @@ export function atomicWriteSync(path: string, data: Uint8Array | string, options
   return true;
 }
 
-export async function atomicWrite(path: string, data: Uint8Array | string, mode = 0o644): Promise<void> {
+export async function atomicWrite(path: string, data: Uint8Array | string, mode = 0o600): Promise<void> {
   const tmp = `${path}.${randomBytes(6).toString('hex')}.tmp`;
   const handle = await open(tmp, 'w', mode);
   try {

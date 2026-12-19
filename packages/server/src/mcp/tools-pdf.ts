@@ -22,7 +22,7 @@ export function registerPdfTools(define: ToolDefiner): void {
     if (Boolean(path) === Boolean(data_base64)) throw new Error('Give either path or data_base64.');
     let bytes: Buffer;
     if (path) {
-      if (!LOOPBACK.has(ctx.app.options.host)) throw new Error('path works only on a server that listens on this machine alone. Send the file as data_base64.');
+      ctx.requireLocal('path works only on a server that listens on this machine alone. Send the file as data_base64.');
       bytes = await readLocalImage(path, MAX_IMPORT_BYTES);
     } else {
       const raw = data_base64!.replace(/^data:[^,]*,/, '').replace(/\s+/g, '');

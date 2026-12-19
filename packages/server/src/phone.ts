@@ -93,15 +93,20 @@ export function phoneOpenPath(method: string, pathname: string): boolean {
 export function phoneRefusedPath(pathname: string): boolean {
   if (/^\/api\/phone\/(pair|me|forget|push|push\/test|hosts)$/.test(pathname)) return false;
   return /^\/(mcp|live-mcp|peer)(\/|$)/.test(pathname)
-    || /^\/api\/(open|peer|peers|phone|live|omarchy|config|code\/pulls|publish|shares)(\/|$)/.test(pathname)
-    || /^\/api\/code\/[^/]+\/(stories|tokens)(\/|$)/.test(pathname)
+    || /^\/api\/(open|peer|peers|phone|live|omarchy|config|code|publish|shares)(\/|$)/.test(pathname)
     || /^\/api\/files\/[^/]+\/git(\/|$)/.test(pathname);
 }
 
 function cookieValue(req: IncomingMessage, name: string): string | undefined {
   for (const part of (req.headers.cookie ?? '').split(';')) {
     const at = part.indexOf('=');
-    if (at > 0 && part.slice(0, at).trim() === name) return decodeURIComponent(part.slice(at + 1).trim());
+    if (at > 0 && part.slice(0, at).trim() === name) {
+      try {
+        return decodeURIComponent(part.slice(at + 1).trim());
+      } catch {
+        return undefined;
+      }
+    }
   }
   return undefined;
 }

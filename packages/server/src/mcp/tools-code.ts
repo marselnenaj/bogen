@@ -45,7 +45,7 @@ export function registerCodeTools(define: ToolDefiner): void {
     dir: z.string().min(1).max(1000).describe('Absolute path of the project folder, the one with package.json.'),
     file_id: fileIdArg,
   }, async ({ dir, file_id }, ctx) => {
-    if (!LOOPBACK.has(ctx.app.options.host)) throw new Error('Projects can only be linked on a server that listens on this machine alone.');
+    ctx.requireLocal('Projects can only be linked on a server that listens on this machine alone.');
     const room = await ctx.room(file_id);
     const project = await ctx.app.codeProjects.link(dir);
     ctx.write(room, () => room.doc.meta.set('codeProject', { id: project.id, name: project.name }));
@@ -110,7 +110,7 @@ export function registerCodeTools(define: ToolDefiner): void {
     dir: z.string().min(1).max(1000).optional().describe('The project folder, to link it first.'),
     file_id: fileIdArg,
   }, async ({ url, path, width, components, dir, file_id }, ctx) => {
-    if (!LOOPBACK.has(ctx.app.options.host)) throw new Error('Repositories open only on a server that listens on this machine alone.');
+    ctx.requireLocal('Repositories open only on a server that listens on this machine alone.');
     const room = await ctx.room(file_id);
     const { openRepoCanvas } = await import('../repo-canvas.ts');
     const conversationId = ctx.session.runId ? ctx.app.runs.conversationOf(ctx.session.runId) : undefined;

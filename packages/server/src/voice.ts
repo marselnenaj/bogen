@@ -77,7 +77,7 @@ function run(command: string, args: string[], options: { timeoutMs: number; env?
 
 /** whisper.cpp reads 16 kHz mono WAV. */
 async function toWav(ffmpeg: string, input: string, output: string): Promise<void> {
-  await run(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-i', input, '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', output], { timeoutMs: CONVERT_TIMEOUT_MS });
+  await run(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-protocol_whitelist', 'file', '-i', input, '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', output], { timeoutMs: CONVERT_TIMEOUT_MS });
 }
 
 /** Where people put whisper.cpp models. Only files already there are used. */

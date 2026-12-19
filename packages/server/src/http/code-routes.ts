@@ -131,8 +131,8 @@ export async function handleCodeRoute(app: BogenServer, req: IncomingMessage, re
     return h.send(res, 201, await openRepoCanvas(app, { ...body, by: 'editor', kind: 'person', origin: 'person:editor' }));
   }
   if (b === 'projects') {
+    if (!local) throw new HttpError(403, 'Projects are accessible only from this machine.');
     if (!c && method === 'GET') return h.send(res, 200, app.codeProjects.list());
-    if (!local) throw new HttpError(403, 'Projects are linked only from this machine.');
     if (!c && method === 'POST') {
       const body = await h.json(req, LinkBody);
       const project = await app.codeProjects.link(body.dir);
@@ -142,6 +142,7 @@ export async function handleCodeRoute(app: BogenServer, req: IncomingMessage, re
     if (c && method === 'DELETE') return h.send(res, 200, { removed: await app.codeProjects.unlink(c) });
     throw new HttpError(405, 'Method not allowed.');
   }
+  if (!local) throw new HttpError(403, 'Code components are accessible only from this machine.');
   if (!b || !/^[a-z0-9]{8,64}$/.test(b)) throw new HttpError(404, 'No such project.');
   if (c === 'frame' && (method === 'GET' || method === 'HEAD')) {
     const tag = req.headers['if-none-match'];

@@ -40,13 +40,16 @@ export class McpGateway {
       const changed = this.fileList !== null && list !== this.fileList;
       this.fileList = list;
       if (!changed) return;
-      for (const live of this.live.values()) void live.server.sendResourceListChanged();
+      for (const live of this.live.values()) { try { void Promise.resolve(live.server.sendResourceListChanged()).catch(() => {}); } catch { /* closed */ } }
     });
   }
 
-  async handle(req: IncomingMessage, res: ServerResponse, body: () => Promise<Buffer>): Promise<void> {
+  async handle(req: IncomingMessage, res: ServerResponse, body: () => Promise<Buffer>, local = true): Promise<void> {
     const sessionId = req.headers['mcp-session-id'];
     const known = typeof sessionId === 'string' ? this.live.get(sessionId) : undefined;
+    if (known && known.session.local && !local) {
+      return this.rpcError(res, 403, -32003, 'A local MCP session cannot be used from another machine.');
+    }
 
     if (req.method === 'POST') {
       const raw = await body();
@@ -63,7 +66,7 @@ export class McpGateway {
       }
       if (sessionId) return this.rpcError(res, 404, -32001, 'This session has ended. Start a new one.');
       if (!isInitializeRequest(parsed)) return this.rpcError(res, 400, -32000, 'Send initialize first.');
-      return this.open(req, res, parsed);
+      return this.open(req, res, parsed, local);
     }
     if (req.method === 'GET' || req.method === 'DELETE') {
       if (!sessionId) throw new HttpError(400, 'An Mcp-Session-Id header is required.');
@@ -87,7 +90,7 @@ export class McpGateway {
 
   private endRun(res: ServerResponse, live: Live): void {
     releaseSession(live.session);
-    void live.server.close();
+    void live.server.close().catch(() => {});
     this.rpcError(res, 403, -32003, 'This run has ended, and its tools with it.');
   }
 
@@ -99,11 +102,11 @@ export class McpGateway {
     for (const live of this.live.values()) {
       if (live.session.runId !== runId) continue;
       releaseSession(live.session);
-      void live.server.close();
+      void live.server.close().catch(() => {});
     }
   }
 
-  private async open(req: IncomingMessage, res: ServerResponse, initialize: unknown): Promise<void> {
+  private async open(req: IncomingMessage, res: ServerResponse, initialize: unknown, local: boolean): Promise<void> {
     this.evict();
     this.fileList ??= this.app.storage.list().map((f) => f.id).sort().join();
     const fileHeader = req.headers['x-bogen-file'];
@@ -143,6 +146,7 @@ export class McpGateway {
       fileId: typeof fileHeader === 'string' ? fileHeader : runFile,
       pageByFile: new Map(),
       agent: () => cleanAgentName(typeof agentHeader === 'string' ? agentHeader : runAgent ?? server.server.getClientVersion()?.name),
+      local,
       ...(runId ? { runId } : {}),
     };
     // A run's tools are decided by the run, here on the server, whatever the CLI was told.
@@ -155,31 +159,44 @@ export class McpGateway {
     // What this server really does: its tools and prompts are fixed, and its resources change with the files.
     server.server.registerCapabilities({ tools: { listChanged: false }, prompts: { listChanged: false }, resources: { subscribe: true, listChanged: true } });
     const entry = {} as Live;
+    let initialized = false;
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: randomUUID,
       enableJsonResponse: true,
       onsessioninitialized: (id) => {
+        initialized = true;
         this.live.set(id, entry);
       },
     });
     Object.assign(entry, { session, transport, server, lastSeen: Date.now() });
-    transport.onclose = () => {
-      // A session that ended is no longer working on a branch of anyone's file.
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
       releaseSession(session);
       stopResources();
       if (transport.sessionId) this.live.delete(transport.sessionId);
     };
-    await server.connect(transport);
-    await transport.handleRequest(req, res, initialize);
+    transport.onclose = cleanup;
+    try {
+      await server.connect(transport);
+      await transport.handleRequest(req, res, initialize);
+    } catch (e) {
+      if (!initialized) {
+        cleanup();
+        void server.close().catch(() => {});
+      }
+      throw e;
+    }
   }
 
   /** Clients must be able to come back after a long pause, so only old or excess sessions go. */
   private evict(): void {
     const now = Date.now();
-    for (const live of this.live.values()) if (now - live.lastSeen > SESSION_TTL_MS) void live.server.close();
+    for (const live of this.live.values()) if (now - live.lastSeen > SESSION_TTL_MS) void live.server.close().catch(() => {});
     if (this.live.size >= MAX_SESSIONS) {
       const oldest = [...this.live.values()].sort((a, b) => a.lastSeen - b.lastSeen)[0];
-      void oldest?.server.close();
+      void oldest?.server.close().catch(() => {});
     }
   }
 

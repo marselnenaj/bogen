@@ -97,8 +97,8 @@ export async function openRepoCanvas(app: BogenServer, req: RepoCanvasRequest): 
     try {
       const placed = await app.capturePageInto(req.fileId, {
         url: target.href, width: req.width ?? 1440, pageId, name: `${target.pathname === '/' ? 'Home' : target.pathname} (dev server)`,
-        // A dev server is on this machine; anything else goes through the usual refusal of private addresses.
-        allowLocal: LOOPBACK_HOSTS.has(target.hostname),
+        // Only a local human request may capture a loopback dev server; agents never get loopback access.
+        allowLocal: req.kind === 'person' && LOOPBACK_HOSTS.has(target.hostname),
       }, req.origin);
       out.capture = { nodeId: placed.nodeId, url: target.href, layers: placed.layers, title: placed.title };
     } catch (e) {

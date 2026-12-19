@@ -81,7 +81,7 @@ function assertMayAddPage(ctx: ToolContext, room: Room): void {
 async function fontBytes(ctx: ToolContext, from: { path?: string; src?: string }): Promise<Uint8Array> {
   if (Boolean(from.path) === Boolean(from.src)) throw new Error('from_font needs either path or src.');
   if (from.path) {
-    if (!LOOPBACK.has(ctx.app.options.host)) throw new Error('path works only on a server that listens on this machine alone. Use a font the file already holds: fonts_captured lists them with their src.');
+    ctx.requireLocal('path works only on a server that listens on this machine alone. Use a font the file already holds: fonts_captured lists them with their src.');
     return readLocalImage(from.path, MAX_FONT_FILE);
   }
   const name = /^bogen-asset:([a-f0-9]{64}\.(woff2|woff|ttf|otf))$/.exec(from.src!)?.[1];

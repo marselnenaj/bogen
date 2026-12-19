@@ -19,7 +19,7 @@ const LOOPBACK = new Set([undefined, '127.0.0.1', 'localhost', '::1']);
 
 function onThisMachine(ctx: ToolContext): void {
   // A theme reads and writes the person's own folders, which a team server's agents have no business with.
-  if (!LOOPBACK.has(ctx.app.options.host)) throw new Error('Omarchy themes work on a server that listens on this machine alone.');
+  ctx.requireLocal('Omarchy themes work on a server that listens on this machine alone.');
 }
 
 export function registerOmarchyTools(define: ToolDefiner): void {

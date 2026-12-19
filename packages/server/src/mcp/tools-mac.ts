@@ -61,6 +61,7 @@ export function registerMacTools(define: ToolDefiner): void {
   define('mac_theme_export', { description: `Export a Mac theme file as a zip in the Bogen export folder and return its path: bogen-mac-theme.json (versioned manifest), README.md, wallpapers/<display>-<appearance>.png at each display's pixel size (the manifest says native or backing), and for the app scope app/tokens.css, app/tokens.json and app/Colors.xcassets (colour sets with Any and Dark). Data only: nothing in it runs. ${HONEST}` }, {
     file_id: fileIdArg,
   }, async ({ file_id }, ctx) => {
+    ctx.requireLocal('mac_theme_export writes to disk and works only on a server that listens on this machine alone.');
     const room = await ctx.room(file_id);
     requireMacTheme(room.doc);
     const out = await exportMacTheme(ctx.app, room.id);

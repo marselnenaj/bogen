@@ -771,7 +771,8 @@ async function storeMedia(root: NewNode, storage: Storage, pageUrl: string, allo
             return (await storage.putAsset(bytes, data[1]!)).src;
           }
           const url = new URL(raw, pageUrl);
-          const onlyLoopback = allowLocal && isLoopbackHost(url.host.split(':')[0]!);
+          const pageOrigin = new URL(pageUrl).origin;
+          const onlyLoopback = allowLocal && isLoopbackHost(url.hostname) && url.origin === pageOrigin;
           const got = await fetchPublic(url.toString(), { timeoutMs: 15_000, maxBytes: 64 * 1024 * 1024, onlyLoopback });
           return (await storage.putAsset(got.bytes, got.contentType.split(';')[0]!.trim())).src;
         } catch {

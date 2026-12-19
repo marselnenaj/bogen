@@ -364,9 +364,9 @@ body { margin: 0; background: var(--bg); color: var(--ink) }
 
   it('leaves no second palette: values land in the mode, and each artboard shows its own colours', async () => {
     const fileId = h.server.storage.create('Themed').id;
-    const first = await h.server.capturePageInto(fileId, { url, width: 800, colorScheme: 'light', name: 'Light' });
+    const first = await h.server.capturePageInto(fileId, { url, width: 800, colorScheme: 'light', name: 'Light', allowLocal: true });
     expect(first.modes).toBeUndefined();
-    const second = await h.server.capturePageInto(fileId, { url, width: 800, colorScheme: 'dark', name: 'Dark' });
+    const second = await h.server.capturePageInto(fileId, { url, width: 800, colorScheme: 'dark', name: 'Dark', allowLocal: true });
     expect(second.modes).toMatchObject({ mode: 'dark', base: 'light', pair: first.nodeId });
     expect(second.modes!.from_variables).toBe(3);
     expect(second.modes!.from_comparison).toBeGreaterThan(0);
@@ -396,8 +396,8 @@ body { margin: 0; background: var(--bg); color: var(--ink) }
     await new Promise<void>((r) => plain.listen(0, '127.0.0.1', r));
     const at = `http://127.0.0.1:${(plain.address() as AddressInfo).port}/`;
     const fileId = h.server.storage.create('Plain').id;
-    await h.server.capturePageInto(fileId, { url: at, width: 400, colorScheme: 'light' });
-    const second = await h.server.capturePageInto(fileId, { url: at, width: 400, colorScheme: 'dark' });
+    await h.server.capturePageInto(fileId, { url: at, width: 400, colorScheme: 'light', allowLocal: true });
+    const second = await h.server.capturePageInto(fileId, { url: at, width: 400, colorScheme: 'dark', allowLocal: true });
     expect(second.modes?.note).toContain('prefers-color-scheme');
     await new Promise((r) => plain.close(r));
   }, 120000);

@@ -45,7 +45,7 @@ describe('capture', () => {
     url = `http://127.0.0.1:${(site.address() as AddressInfo).port}/`;
     h = await startServer();
     fileId = h.server.storage.create('Snap').id;
-    captured = await h.server.capturePageInto(fileId, { url, width: 1000, name: 'Home' });
+    captured = await h.server.capturePageInto(fileId, { url, width: 1000, name: 'Home', allowLocal: true });
   }, 60000);
 
   afterAll(async () => {
@@ -189,7 +189,7 @@ describe('capture of an app view', () => {
     await new Promise<void>((r) => site.listen(0, '127.0.0.1', r));
     h = await startServer();
     fileId = h.server.storage.create('App').id;
-    ({ nodeId } = await h.server.capturePageInto(fileId, { url: `http://127.0.0.1:${(site.address() as AddressInfo).port}/`, width: 800, name: 'App' }));
+    ({ nodeId } = await h.server.capturePageInto(fileId, { url: `http://127.0.0.1:${(site.address() as AddressInfo).port}/`, width: 800, name: 'App', allowLocal: true }));
   }, 60000);
 
   afterAll(async () => {

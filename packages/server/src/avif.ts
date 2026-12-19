@@ -159,7 +159,7 @@ async function viaFfmpeg(path: string, png: Uint8Array, quality: number, alpha: 
     const mapping = alpha
       ? ['-filter_complex', '[0:v]format=yuva420p,split[c][a];[a]alphaextract[m]', '-map', '[c]', '-map', '[m]']
       : ['-pix_fmt', 'yuv420p'];
-    await runFfmpeg(path, ['-y', '-i', input, ...mapping, ...codec, '-frames:v', '1', '-f', 'avif', output]);
+    await runFfmpeg(path, ['-y', '-protocol_whitelist', 'file', '-i', input, ...mapping, ...codec, '-frames:v', '1', '-f', 'avif', output]);
     return new Uint8Array(await readFile(output));
   } finally {
     await rm(dir, { recursive: true, force: true });

@@ -70,7 +70,7 @@ export function registerDesignMdTools(define: ToolDefiner): void {
     if (Boolean(text) === Boolean(path)) throw new Error('Give either text or path.');
     let source = 'DESIGN.md';
     if (path) {
-      if (!LOOPBACK.has(ctx.app.options.host)) throw new Error('path works only on a server that listens on this machine alone. Send the file as text.');
+      ctx.requireLocal('path works only on a server that listens on this machine alone. Send the file as text.');
       text = (await readLocalImage(path, MAX_DESIGN_MD)).toString('utf8');
       source = `DESIGN.md:${basename(path)}`;
     }

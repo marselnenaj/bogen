@@ -64,7 +64,11 @@ With count 3 and a note for each you get three directions side by side, and acce
     const variation = range || vary?.length ? cleanVariation({ range: range ?? 'explore', vary: vary ?? [] }) : undefined;
     const labels = notes ?? (variation ? Array.from({ length: n }, (_, i) => `${variationNote(variation)}${n > 1 ? ` ${i + 1}` : ''}`) : undefined);
     const measured = await proposalBoxes(ctx.app.renderer, room, node_id, pageId);
-    const ids = ctx.write(room, () => createProposals(doc, node_id, { by: ctx.agent, count: n, ...(labels ? { notes: labels } : {}), ...(variation ? { variation } : {}), ...measured, ...(measured.rect ? {} : { rect: rectFromStyle(doc.getNode(node_id)!) }) }));
+    const ids = ctx.write(room, () => {
+      const liveNode = doc.getNode(node_id);
+      if (!liveNode) throw new Error(`No layer with id ${node_id}. Call layer_tree to see what exists.`);
+      return createProposals(doc, node_id, { by: ctx.agent, count: n, ...(labels ? { notes: labels } : {}), ...(variation ? { variation } : {}), ...measured, ...(measured.rect ? {} : { rect: rectFromStyle(liveNode) }) });
+    });
     ctx.touch(ids);
     // What the person asked for, kept with the decision once they make it.
     if (ctx.session.runId) for (const id of ids) ctx.app.memory.noteOrigin(room.id, id, { runId: ctx.session.runId });

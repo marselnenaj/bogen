@@ -97,7 +97,7 @@ describe('whole-site capture, fonts and interaction rules', () => {
 
     beforeAll(async () => {
       fileId = h.server.storage.create('Fonts').id;
-      const placed = await h.server.capturePageInto(fileId, { url: `${base}/`, width: 1000, name: 'Home' });
+      const placed = await h.server.capturePageInto(fileId, { url: `${base}/`, width: 1000, name: 'Home', allowLocal: true });
       nodeId = placed.nodeId;
       expect(placed.fonts.stored).toBe(1);
     }, 60_000);
@@ -183,7 +183,7 @@ describe('whole-site capture, fonts and interaction rules', () => {
 
     it('can be turned off', async () => {
       const off = h.server.storage.create('No fonts').id;
-      const placed = await h.server.capturePageInto(off, { url: `${base}/about`, width: 800, captureFonts: false });
+      const placed = await h.server.capturePageInto(off, { url: `${base}/about`, width: 800, captureFonts: false, allowLocal: true });
       expect(placed.fonts.stored).toBe(0);
       expect(getFontFaces((await h.server.rooms.get(off)).doc)).toEqual([]);
     }, 60_000);
@@ -196,7 +196,7 @@ describe('whole-site capture, fonts and interaction rules', () => {
 
     beforeAll(async () => {
       fileId = h.server.storage.create('Rules').id;
-      nodeId = (await h.server.capturePageInto(fileId, { url: `${base}/`, width: 1000 })).nodeId;
+      nodeId = (await h.server.capturePageInto(fileId, { url: `${base}/`, width: 1000, allowLocal: true })).nodeId;
       agent = await connectAgent(h.base, 'rules-agent');
       await call(agent, 'file_open', { file_id: fileId });
     }, 60_000);

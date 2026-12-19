@@ -49,8 +49,8 @@ async function realLocation(path: string): Promise<string> {
   }
 }
 
-// Never written to, hidden or not: keys, and Bogen's own data.
-const PROTECTED = ['.ssh', '.gnupg', '.aws', '.kube', '.password-store'];
+// Never written to, hidden or not: keys, shell rc files, autostart/systemd hooks, and Bogen's own data.
+const PROTECTED = ['.ssh', '.gnupg', '.aws', '.kube', '.password-store', '.local', '.cache', '.bashrc', '.bash_profile', '.profile', '.zshrc', '.zprofile', '.zshenv', '.config/autostart', '.config/systemd'];
 
 /**
  * Where an export asked for by path may go: under the person's home or the configured export folder,
@@ -225,6 +225,7 @@ export function registerDesignTools(define: ToolDefiner): void {
     allow_hidden: z.boolean().default(false).describe('With path: allow a hidden folder such as ~/.config. Only when the person asked for it.'),
     file_id: fileIdArg,
   }, async ({ format, duration, fps, node_ids, page_id, scale, path: given, overwrite, allow_hidden, file_id }, ctx) => {
+    ctx.requireLocal('export_file writes to disk and works only on a server that listens on this machine alone.');
     const room = await ctx.room(file_id);
     const doc = room.doc;
     const exportRoot = ctx.app.exportDir ?? process.env.BOGEN_EXPORT_DIR ?? join(homedir(), 'Downloads', 'Bogen');
