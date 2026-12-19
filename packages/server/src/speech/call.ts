@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { closeSync, openSync, writeSync } from 'node:fs';
+import { createWriteStream } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -15,7 +15,7 @@ import { atomicWrite, errorMessage, HttpError } from '../util.ts';
 import { cleanTranscript, voiceExtension, VOICE_LIMIT } from '../voice.ts';
 import { HEAR_MODEL, LISTEN_MODEL, PARAKEET_MODEL, TALK_MODELS, VAD_MODEL, callLanguages, offeredVoices, voiceFor, type SpeechFile, type TalkModel, type VoiceEntry } from './catalog.ts';
 import { ClaudePersona, LocalPersona, type PersonaEngine } from './persona.ts';
-import { PiperEngine, TinyVocaEngine, type TtsEngine } from './tts.ts';
+import { PiperEngine, TinyVocaDeEngine, TinyVocaEngine, type TtsEngine } from './tts.ts';
 import { hearPrompt, hearVariant, pcmOf, ResidentParakeet, ResidentVad, ResidentWhisper } from './hear.ts';
 import { CallPreferences, clean as cleanPreference } from './preferences.ts';
 
@@ -94,12 +94,22 @@ export interface TalkStatus {
   auto: Exclude<TalkChoice, 'auto'>;
 }
 
+const pathCache = new Map<string, { value: string | null; at: number }>();
+const PATH_CACHE_MS = 5_000;
+
 function onPath(name: string): string | null {
+  const key = `${process.env.PATH ?? ''}\0${name}`;
+  const cached = pathCache.get(key);
+  const now = Date.now();
+  if (cached && now - cached.at < PATH_CACHE_MS) return cached.value;
+  let found: string | null = null;
   for (const dir of (process.env.PATH ?? '').split(delimiter)) {
     if (!dir) continue;
-    try { accessSync(join(dir, name), constants.X_OK); return join(dir, name); } catch { /* next */ }
+    try { accessSync(join(dir, name), constants.X_OK); found = join(dir, name); break; } catch { /* next */ }
   }
-  return null;
+  if (pathCache.size > 64) pathCache.clear();
+  pathCache.set(key, { value: found, at: now });
+  return found;
 }
 
 function run(command: string, args: string[], timeoutMs: number): Promise<string> {
@@ -116,7 +126,11 @@ function hasFile(dir: string, f: SpeechFile): boolean {
 }
 
 export class CallSpeech {
-  private engines: Record<VoiceEntry['engine'], TtsEngine> = { piper: new PiperEngine(), 'tiny-voca': new TinyVocaEngine() };
+  private engines: Record<VoiceEntry['engine'], TtsEngine> = {
+    piper: new PiperEngine(),
+    'tiny-voca': new TinyVocaEngine(),
+    'tiny-voca-de': new TinyVocaDeEngine(),
+  };
   private installing = new Map<string, Promise<void>>();
   readonly voicesDir: string;
   readonly listenDir: string;
@@ -316,9 +330,17 @@ export class CallSpeech {
     this.talkers.clear();
     const whisper = this.whisper;
     this.whisper = null;
+    const parakeet = this.parakeet;
+    this.parakeet = null;
     const vad = this.vad;
     this.vad = null;
-    await Promise.all([...all.map((e) => e.dispose().catch(() => undefined)), whisper?.release(), vad?.release()]);
+    await Promise.all([
+      ...all.map((e) => e.dispose().catch(() => undefined)),
+      whisper?.release(),
+      parakeet?.release(),
+      vad?.release(),
+      ...Object.values(this.engines).map((e) => e.dispose?.().catch(() => undefined)),
+    ]);
   }
 
   private keepAlive(): void {
@@ -377,14 +399,31 @@ export class CallSpeech {
       await mkdir(dir, { recursive: true, mode: 0o700 });
       const part = join(dir, `${f.name}.part`);
       const hash = createHash('sha256');
-      const fd = openSync(part, 'w', 0o600);
+      const stream = createWriteStream(part, { mode: 0o600 });
+      let writeError: Error | null = null;
+      stream.on('error', (err) => { writeError = err; });
+      let ok = false;
       try {
         await fetchPublic(f.url, {
           maxBytes: f.bytes + 1024, timeoutMs: DOWNLOAD_TIMEOUT_MS, headers: { 'user-agent': 'Bogen voice call (https://bogen.dev)' },
-          sink: (chunk) => { hash.update(chunk); writeSync(fd, chunk); },
+          sink: (chunk) => {
+            if (writeError) return;
+            hash.update(chunk);
+            stream.write(chunk);
+          },
         });
+        await new Promise<void>((resolve, reject) => {
+          if (writeError) return reject(writeError);
+          stream.once('error', reject);
+          stream.end(() => resolve());
+        });
+        if (writeError) throw writeError;
+        ok = true;
       } finally {
-        closeSync(fd);
+        if (!ok) {
+          stream.destroy();
+          await rm(part, { force: true }).catch(() => undefined);
+        }
       }
       if (hash.digest('hex') !== f.sha256) {
         await rm(part, { force: true });
@@ -397,7 +436,7 @@ export class CallSpeech {
     return job;
   }
 
-  async say(text: string, language: CallLanguage, voiceId?: string, signal?: AbortSignal): Promise<Buffer> {
+  async say(text: string, language: CallLanguage, voiceId?: string, signal?: AbortSignal, style?: string): Promise<Buffer> {
     // A language the call does not speak here is spoken in the first one it does.
     if (!callLanguages().includes(language)) { language = callLanguages()[0]!; voiceId = undefined; }
     let voice = voiceFor(language, voiceId);
@@ -406,7 +445,7 @@ export class CallSpeech {
     if (!voice || !this.installed(voice)) throw new HttpError(409, language === 'de' ? 'Die deutsche Stimme ist noch nicht geladen.' : 'The English voice is not downloaded yet.');
     const engine = this.engines[voice.engine];
     await engine.load(voice, this.voicesDir);
-    return engine.synthesize(voice, text.slice(0, SAY_MAX_CHARS), signal);
+    return engine.synthesize(voice, text.slice(0, SAY_MAX_CHARS), signal, style ? { style } : undefined);
   }
 
   /** One utterance to text. `language` is a hint; `auto` lets Whisper decide. */
@@ -437,10 +476,13 @@ export class CallSpeech {
     await this.probeGpu();
     const started = Date.now();
     let pcm: ArrayBuffer | null = ext === 'wav' ? pcmOf(audio) : null;
-    if (!pcm && findFfmpeg()) pcm = await this.toPcm(audio, ext).catch(() => null);
+    let pcmError: unknown = null;
+    if (!pcm && findFfmpeg()) {
+      try { pcm = await this.toPcm(audio, ext); } catch (err) { pcmError = err; }
+    }
     // The voice activity check and the words run side by side: the check takes a few milliseconds, and a stretch
     // without speech only throws its words away.
-    const [speechMs, heard] = await Promise.all([this.speechIn(pcm), this.transcribe(audio, ext, pcm, language, prompt, names, choice)]);
+    const [speechMs, heard] = await Promise.all([this.speechIn(pcm), this.transcribe(audio, ext, pcm, pcmError, language, prompt, names, choice)]);
     const ms = pcm ? Math.round(pcm.byteLength / 32) : 0;
     if (speechMs !== undefined && speechMs < MIN_SPEECH_MS) {
       return { text: '', ms: Date.now() - started, engine: heard.engine, speechMs, dropped: 'no-speech', ...(heard.text ? { heard: heard.text } : {}) };
@@ -452,11 +494,12 @@ export class CallSpeech {
     return { text, ms: Date.now() - started, engine: heard.engine, ...(speechMs !== undefined ? { speechMs } : {}) };
   }
 
-  private async transcribe(audio: Buffer, ext: string, pcm: ArrayBuffer | null, language: CallLanguage | 'auto', prompt: string, names: string[] = [], choice: HearChoice = 'auto'): Promise<{ text: string; engine: HearEngine }> {
+  private async transcribe(audio: Buffer, ext: string, pcm: ArrayBuffer | null, pcmError: unknown, language: CallLanguage | 'auto', prompt: string, names: string[] = [], choice: HearChoice = 'auto'): Promise<{ text: string; engine: HearEngine }> {
     const engine = this.hearEngine(choice);
     // A recording that cannot be read is that recording's fault, not the engine's: it must not turn Parakeet or the
     // GPU off for the rest of the service's life, as one did.
     if (!pcm && (engine === 'parakeet' || engine === 'whisper-gpu')) {
+      if (pcmError) throw new HttpError(400, `The recording could not be read: ${errorMessage(pcmError)}`);
       try { pcm = await this.toPcm(audio, ext); } catch (err) { throw new HttpError(400, `The recording could not be read: ${errorMessage(err)}`); }
     }
     if (engine === 'parakeet') {
@@ -502,7 +545,7 @@ export class CallSpeech {
       const input = join(dir, `in.${ext}`);
       const raw = join(dir, 'speech.pcm');
       await writeFile(input, audio, { mode: 0o600 });
-      await run(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-i', input, '-ar', '16000', '-ac', '1', '-f', 's16le', raw], 20_000);
+      await run(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-protocol_whitelist', 'file', '-i', input, '-ar', '16000', '-ac', '1', '-f', 's16le', raw], 20_000);
       const b = await readFile(raw);
       const out = new ArrayBuffer(b.length - (b.length % 2));
       new Uint8Array(out).set(b.subarray(0, out.byteLength));
@@ -524,7 +567,7 @@ export class CallSpeech {
       const wavPath = join(dir, 'speech-16k.wav');
       await writeFile(input, audio, { mode: 0o600 });
       if (ext === 'wav' && isPcm16k(audio)) await writeFile(wavPath, audio, { mode: 0o600 });
-      else await run(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-i', input, '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', wavPath], 20_000);
+      else await run(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-protocol_whitelist', 'file', '-i', input, '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', wavPath], 20_000);
       const out = await run(voxtype, ['-q', '--engine', 'whisper', '--whisper-mode', 'local', '--model', join(this.listenDir, LISTEN_MODEL.name), '--language', language, 'transcribe', wavPath], LISTEN_TIMEOUT_MS);
       const text = cleanTranscript(out.split('\n').map((l) => l.trim()).filter(Boolean).at(-1) ?? '');
       return { text, ms: Date.now() - started };
@@ -942,13 +985,20 @@ export async function handleCallRoute(app: CallApp, req: IncomingMessage, res: S
     return send(res, 200, { ok: true, ended });
   }
   if (name === 'say' && method === 'POST') {
-    const body = (await json(req)) as { text?: unknown; language?: unknown; voice?: unknown };
+    const body = (await json(req)) as { text?: unknown; language?: unknown; voice?: unknown; style?: unknown };
     const text = typeof body?.text === 'string' ? body.text.trim() : '';
     if (!text) throw new HttpError(400, 'Nothing to say.');
     const abort = new AbortController();
     res.on('close', () => abort.abort());
     const started = Date.now();
-    const audio = await speech.say(text, language(typeof body.language === 'string' ? body.language : null), typeof body.voice === 'string' ? body.voice : undefined, abort.signal);
+    const audio = await speech.say(
+      text,
+      language(typeof body.language === 'string' ? body.language : null),
+      typeof body.voice === 'string' ? body.voice : undefined,
+      abort.signal,
+      typeof body.style === 'string' ? body.style.slice(0, 32) : undefined,
+    );
+    if (res.writableEnded || res.destroyed) return;
     res.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': audio.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Bogen-Ms': String(Date.now() - started) });
     res.end(audio);
     return;

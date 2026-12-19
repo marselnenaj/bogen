@@ -2,6 +2,8 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { VoiceEntry } from './catalog.ts';
 import { Phonemizer } from './dizione/engine.ts';
+import { DE_STYLES } from './tiny-voca-de/expressive.ts';
+import { phonemizeDe, sentencesDe, trimLeadIn } from './tiny-voca-de/frontend.ts';
 
 /**
  * Text to speech for a call, on this computer. An engine loads a voice once and then turns one sentence at a time
@@ -14,7 +16,9 @@ export interface TtsEngine {
   /** Loads the voice's files from `dir`; cheap when it is already loaded. */
   load(voice: VoiceEntry, dir: string): Promise<void>;
   /** One sentence as 16-bit mono WAV. */
-  synthesize(voice: VoiceEntry, text: string, signal?: AbortSignal): Promise<Buffer>;
+  synthesize(voice: VoiceEntry, text: string, signal?: AbortSignal, options?: { style?: string }): Promise<Buffer>;
+  /** Releases loaded ONNX sessions so memory is freed on idle/shutdown. */
+  dispose?(): Promise<void>;
 }
 
 interface PiperConfig {
@@ -26,7 +30,10 @@ interface PiperConfig {
 }
 
 type Ort = typeof import('onnxruntime-web');
-interface Session { run(feeds: Record<string, unknown>): Promise<Record<string, { data: Float32Array }>> }
+interface Session {
+  run(feeds: Record<string, unknown>): Promise<Record<string, { data: Float32Array }>>;
+  release?(): Promise<void>;
+}
 
 let ortModule: Promise<Ort> | null = null;
 const ort = (): Promise<Ort> => (ortModule ??= import('onnxruntime-web'));
@@ -140,6 +147,13 @@ export class PiperEngine implements TtsEngine {
     this.queue = job.catch(() => undefined);
     return job;
   }
+
+  async dispose(): Promise<void> {
+    await this.queue.catch(() => undefined);
+    const pending = [...this.loaded.values()];
+    this.loaded.clear();
+    await Promise.all(pending.map((p) => p.then((x) => x.session.release?.()).catch(() => undefined)));
+  }
 }
 
 // ---------------------------------------------------------------- tiny-voca
@@ -235,5 +249,129 @@ export class TinyVocaEngine implements TtsEngine {
     });
     this.queue = job.catch(() => undefined);
     return job;
+  }
+
+  async dispose(): Promise<void> {
+    await this.queue.catch(() => undefined);
+    const pending = this.loaded;
+    this.loaded = null;
+    if (pending) await pending.then((x) => x.session.release?.()).catch(() => undefined);
+  }
+}
+
+// ---------------------------------------------------------------- tiny-voca-de v0.2.0
+
+interface TinyVocaDeConfig {
+  sample_rate: number;
+  voices: string[];
+  styles?: string[];
+  max_tokens?: number;
+  model?: { max_tokens?: number };
+}
+
+/**
+ * tiny-voca-de v0.2.0: two German speakers (DE-F, DE-M) and 12 expressive styles in one 19.7 MB ONNX model.
+ * Uses the full `de-3` TypeScript frontend (`speech/tiny-voca-de`) with Bogen's existing `espeak-ng` 1.0.2 WASM
+ * build (the exact build used in training), trims leading onset silence on the first chunk to lower TTFA, and
+ * emits 24 kHz 16-bit mono WAV with the model's built-in EU AI Act acoustic mark intact.
+ */
+export class TinyVocaDeEngine implements TtsEngine {
+  readonly id = 'tiny-voca-de' as const;
+  private loaded: Promise<{ session: Session; config: TinyVocaDeConfig }> | null = null;
+  private queue: Promise<unknown> = Promise.resolve();
+
+  load(_voice: VoiceEntry, dir: string): Promise<void> {
+    return this.model(dir).then(() => undefined);
+  }
+
+  private model(dir?: string): Promise<{ session: Session; config: TinyVocaDeConfig }> {
+    if (!this.loaded) {
+      if (!dir) throw new Error('Die tiny-voca-de Stimme ist noch nicht geladen.');
+      const found = (async () => {
+        const [model, config] = await Promise.all([
+          readFile(join(dir, 'tiny-voca-de.onnx')),
+          readFile(join(dir, 'tiny-voca-de.json'), 'utf8'),
+        ]);
+        const o = await ort();
+        const session = (await o.InferenceSession.create(model, { executionProviders: ['wasm'] })) as unknown as Session;
+        return { session, config: JSON.parse(config) as TinyVocaDeConfig };
+      })();
+      this.loaded = found;
+      found.catch(() => { if (this.loaded === found) this.loaded = null; });
+    }
+    return this.loaded;
+  }
+
+  private async fit(
+    sentence: string,
+    limit: number,
+    style: string | undefined,
+    availableStyles: readonly string[],
+  ): Promise<{ ids: number[]; stress: number[]; styleId: number }[]> {
+    let result: { ids: number[]; stress: number[]; styleId: number };
+    try {
+      result = await phonemizeDe(sentence, { style, availableStyles });
+    } catch {
+      return [];
+    }
+    if (result.ids.length <= limit - 12) return [result];
+    const pieces = sentence.split(/(?<=[,;:—])\s+/);
+    if (pieces.length > 1) {
+      const out: { ids: number[]; stress: number[]; styleId: number }[] = [];
+      for (const p of pieces) out.push(...(await this.fit(p, limit, style, availableStyles)));
+      return out;
+    }
+    const words = sentence.split(' ');
+    if (words.length < 2) return [];
+    const half = Math.ceil(words.length / 2);
+    return [
+      ...(await this.fit(words.slice(0, half).join(' '), limit, style, availableStyles)),
+      ...(await this.fit(words.slice(half).join(' '), limit, style, availableStyles)),
+    ];
+  }
+
+  async synthesize(voice: VoiceEntry, text: string, signal?: AbortSignal, options?: { style?: string }): Promise<Buffer> {
+    const { session, config } = await this.model();
+    const limit = config.max_tokens ?? config.model?.max_tokens ?? 512;
+    const styles = config.styles?.length ? config.styles : DE_STYLES;
+    const utterances: { ids: number[]; stress: number[]; styleId: number }[] = [];
+    for (const s of sentencesDe(finished(text))) {
+      utterances.push(...(await this.fit(s, limit, options?.style, styles)));
+    }
+    if (!utterances.length) return wav(new Float32Array(0), config.sample_rate);
+    const job = this.queue.then(async () => {
+      const o = await ort();
+      const chunks: Float32Array[] = [];
+      for (let i = 0; i < utterances.length; i++) {
+        if (signal?.aborted) throw new Error('Cancelled.');
+        const { ids, stress, styleId } = utterances[i]!;
+        const ints = (values: number[]) => new o.Tensor('int64', BigInt64Array.from(values.map(BigInt)), [1, values.length]);
+        const scalar = (value: number) => new o.Tensor('float32', Float32Array.from([value]), [1]);
+        const out = await session.run({
+          tokens: ints(ids),
+          stress: ints(stress),
+          voice: new o.Tensor('int64', BigInt64Array.from([BigInt(voice.speaker ?? 0)]), [1]),
+          speed: scalar(1),
+          pitch_shift: scalar(0),
+          pitch_range: scalar(1),
+          style: new o.Tensor('int64', BigInt64Array.from([BigInt(styleId)]), [1]),
+        });
+        const wave = out['audio']!.data;
+        chunks.push(i === 0 ? trimLeadIn(wave, config.sample_rate) : wave);
+      }
+      const all = new Float32Array(chunks.reduce((n, c) => n + c.length, 0));
+      let offset = 0;
+      for (const c of chunks) { all.set(c, offset); offset += c.length; }
+      return wav(all, config.sample_rate);
+    });
+    this.queue = job.catch(() => undefined);
+    return job;
+  }
+
+  async dispose(): Promise<void> {
+    await this.queue.catch(() => undefined);
+    const pending = this.loaded;
+    this.loaded = null;
+    if (pending) await pending.then((x) => x.session.release?.()).catch(() => undefined);
   }
 }

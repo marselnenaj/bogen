@@ -35,7 +35,8 @@ describe('Piper text frontend', () => {
 
 describe('voice catalogue', () => {
   it('has a preferred voice per language, each with a licence and checksums', () => {
-    expect(voiceFor('de')?.id).toBe('de_DE-thorsten-medium');
+    expect(voiceFor('de')?.id).toBe('de_DE-tiny-voca-F');
+    expect(voiceFor('de', 'de_DE-thorsten-medium')?.engine).toBe('piper');
     expect(voiceFor('en')?.id).toBe('en_US-tiny-voca-F2');
     expect(voiceFor('en', 'en_US-ljspeech-medium')?.engine).toBe('piper');
     const tiny = VOICES.filter((v) => v.engine === 'tiny-voca');
@@ -43,6 +44,11 @@ describe('voice catalogue', () => {
     expect(tiny[0]!.files).toBe(tiny[1]!.files);
     for (const v of tiny) expect(v.attribution).toMatch(/CC BY 4\.0/);
     for (const f of tiny[0]!.files) expect(f.url).toMatch(/\/resolve\/[0-9a-f]{40}\//);
+    const tinyDe = VOICES.filter((v) => v.engine === 'tiny-voca-de');
+    expect(tinyDe.map((v) => v.speaker)).toEqual([0, 1]);
+    expect(tinyDe[0]!.files).toBe(tinyDe[1]!.files);
+    for (const v of tinyDe) expect(v.attribution).toMatch(/tiny-voca-de v0\.2\.0/);
+    for (const f of tinyDe[0]!.files) expect(f.url).toMatch(/\/releases\/download\/v0\.2\.0\//);
     for (const v of VOICES) {
       expect(v.licence.length).toBeGreaterThan(10);
       for (const f of v.files) expect(f.sha256).toMatch(/^[a-f0-9]{64}$/);
@@ -55,12 +61,11 @@ describe('call routes', () => {
     expect(isLocalOnlyPath('/api/call/say')).toBe(true);
     h = await startServer();
     const status = await (await fetch(`${h.base}/api/call/status`)).json() as { voices: { language: string }[]; ready: Record<string, boolean>; languages: string[] };
-    // English only until German has its own voice: no German voice is offered or downloadable.
-    expect(status.languages).toEqual(['en']);
+    expect(status.languages).toEqual(['en', 'de']);
     expect(status.voices.length).toBe(offeredVoices().length);
-    expect(status.voices.every((v) => v.language === 'en')).toBe(true);
+    expect(status.voices.some((v) => v.language === 'en')).toBe(true);
+    expect(status.voices.some((v) => v.language === 'de')).toBe(true);
     expect(status.ready).toEqual({ de: false, en: false });
-    expect((await fetch(`${h.base}/api/call/install`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ what: 'de_DE-thorsten-medium' }) })).status).toBe(404);
     const say = await fetch(`${h.base}/api/call/say`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'Hallo', language: 'de' }) });
     expect(say.status).toBe(409);
     expect((await fetch(`${h.base}/api/call/say`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'x', language: 'fr' }) })).status).toBe(400);
@@ -70,12 +75,13 @@ describe('call routes', () => {
 
   // With BOGEN_TEST_VOICES pointing at downloaded Piper voices, the real voices speak.
   const voices = process.env.BOGEN_TEST_VOICES;
-  it('speaks English unless German is turned on', () => {
-    expect(callLanguages({})).toEqual(['en']);
-    expect(callLanguages({ BOGEN_CALL_LANGUAGES: 'en,de' })).toEqual(['en', 'de']);
-    expect(callLanguages({ BOGEN_CALL_LANGUAGES: 'fr' })).toEqual(['en']);
-    expect(offeredVoices({}).some((v) => v.language === 'de')).toBe(false);
-    expect(offeredVoices({ BOGEN_CALL_LANGUAGES: 'de,en' }).some((v) => v.language === 'de')).toBe(true);
+  it('speaks English and German by default and honours BOGEN_CALL_LANGUAGES overrides', () => {
+    expect(callLanguages({})).toEqual(['en', 'de']);
+    expect(callLanguages({ BOGEN_CALL_LANGUAGES: 'en' })).toEqual(['en']);
+    expect(callLanguages({ BOGEN_CALL_LANGUAGES: 'de,en' })).toEqual(['de', 'en']);
+    expect(callLanguages({ BOGEN_CALL_LANGUAGES: 'fr' })).toEqual(['en', 'de']);
+    expect(offeredVoices({}).some((v) => v.language === 'de')).toBe(true);
+    expect(offeredVoices({ BOGEN_CALL_LANGUAGES: 'en' }).some((v) => v.language === 'de')).toBe(false);
   });
 
   it.skipIf(!voices || !existsSync(join(voices, 'de_DE-thorsten-medium.onnx')))('speaks a German and an English sentence with the real voices', async () => {

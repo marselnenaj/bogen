@@ -12,8 +12,8 @@ export interface SpeechFile { name: string; url: string; sha256: string; bytes: 
 
 export interface VoiceEntry {
   id: string;
-  engine: 'piper' | 'tiny-voca';
-  /** Which of the model's speakers this voice is, for a model with several (tiny-voca: 0 is F2, 1 is M2). */
+  engine: 'piper' | 'tiny-voca' | 'tiny-voca-de';
+  /** Which of the model's speakers this voice is, for a model with several (tiny-voca: 0 is F2, 1 is M2; tiny-voca-de: 0 is DE-F, 1 is DE-M). */
   speaker?: number;
   /** Credit the voice's licence asks for, shown with the voice and in About. */
   attribution?: string;
@@ -31,6 +31,20 @@ export interface VoiceEntry {
 const PIPER = 'https://huggingface.co/rhasspy/piper-voices/resolve/main';
 /** tiny-voca at a fixed revision, so the files never change under their checksums. */
 const TINY_VOCA = 'https://huggingface.co/n4ze3m/tiny-voca/resolve/666f595c1e818ba385853afb039ac7ce0456ed3c';
+/** tiny-voca-de v0.2.0 at its immutable release tag, verified by SHA-256. */
+const TINY_VOCA_DE = 'https://github.com/marselnenaj/tiny-voca-de/releases/download/v0.2.0';
+
+/**
+ * tiny-voca-de v0.2.0 (Apache-2.0, marselnenaj, derived from tiny-voca by Muhammed Nazeem): a 4.5M-parameter
+ * German voice model trained from scratch on Thorsten-Voice (CC0-1.0), HUI-Audio-Corpus-German (CC0) and
+ * Qwen3-TTS (Apache-2.0), with two German speakers (DE-F, DE-M) and 12 expressive styles in one 19.7 MB ONNX file.
+ */
+const TINY_VOCA_DE_FILES: SpeechFile[] = [
+  { name: 'tiny-voca-de.onnx', url: `${TINY_VOCA_DE}/tiny-voca-de.onnx`, sha256: '6cf45a6f7add6724c74e95f1fe7d1fd4980a0cd4ee13277006d27ea53293fd7d', bytes: 19_656_654 },
+  { name: 'tiny-voca-de.json', url: `${TINY_VOCA_DE}/tiny-voca-de.json`, sha256: 'fedd2fc9f426306291bbed055a269d82cf8f75a760de42603c7174909e5e4d59', bytes: 1_314 },
+];
+const TINY_VOCA_DE_LICENCE = 'Model and code Apache-2.0 (tiny-voca-de v0.2.0, marselnenaj; derived from tiny-voca, Apache-2.0, Muhammed Nazeem); trained on Thorsten-Voice (CC0-1.0), HUI-Audio-Corpus-German (CC0) and Qwen3-TTS (Apache-2.0); phonemes from eSpeak NG (GPL-3.0-or-later)';
+const TINY_VOCA_DE_ATTRIBUTION = 'German voice: tiny-voca-de v0.2.0 by marselnenaj (Apache-2.0, https://github.com/marselnenaj/tiny-voca-de), derived from tiny-voca by Muhammed Nazeem (Apache-2.0).';
 
 /**
  * tiny-voca (Apache-2.0, Muhammed Nazeem): a 4.5M-parameter English voice model, one ONNX file for both speakers,
@@ -54,7 +68,15 @@ const TINY_VOCA_ATTRIBUTION = 'Voice: tiny-voca by Muhammed Nazeem (Apache-2.0),
 
 export const VOICES: VoiceEntry[] = [
   {
-    id: 'de_DE-thorsten-medium', engine: 'piper', language: 'de', name: 'Thorsten (Deutsch)', preferred: true,
+    id: 'de_DE-tiny-voca-F', engine: 'tiny-voca-de', speaker: 0, language: 'de', name: 'tiny-voca DE-F (Deutsch)', preferred: true,
+    licence: TINY_VOCA_DE_LICENCE, attribution: TINY_VOCA_DE_ATTRIBUTION, source: 'https://github.com/marselnenaj/tiny-voca-de', files: TINY_VOCA_DE_FILES,
+  },
+  {
+    id: 'de_DE-tiny-voca-M', engine: 'tiny-voca-de', speaker: 1, language: 'de', name: 'tiny-voca DE-M (Deutsch)',
+    licence: TINY_VOCA_DE_LICENCE, attribution: TINY_VOCA_DE_ATTRIBUTION, source: 'https://github.com/marselnenaj/tiny-voca-de', files: TINY_VOCA_DE_FILES,
+  },
+  {
+    id: 'de_DE-thorsten-medium', engine: 'piper', language: 'de', name: 'Thorsten (Deutsch, Piper)',
     licence: 'Model and Thorsten-Voice recordings CC0-1.0; fine-tuned from a CC0 Dutch voice (rdh)',
     source: 'https://huggingface.co/rhasspy/piper-voices/tree/main/de/de_DE/thorsten/medium',
     files: [
@@ -133,12 +155,12 @@ export const VAD_MODEL: SpeechFile & { licence: string; source: string } = {
 };
 
 /**
- * The languages a call speaks: English for now. German is coming with a voice of its own; setting
- * BOGEN_CALL_LANGUAGES=en,de turns German back on (with the Piper voice below) for testing.
+ * The languages a call speaks: English and German by default (tiny-voca for English, tiny-voca-de v0.2.0 for German).
+ * Setting BOGEN_CALL_LANGUAGES=en or BOGEN_CALL_LANGUAGES=de narrows the list.
  */
 export function callLanguages(env: NodeJS.ProcessEnv = process.env): CallLanguage[] {
   const asked = (env.BOGEN_CALL_LANGUAGES ?? '').split(',').map((x) => x.trim()).filter((x): x is CallLanguage => x === 'en' || x === 'de');
-  return asked.length ? [...new Set(asked)] : ['en'];
+  return asked.length ? [...new Set(asked)] : ['en', 'de'];
 }
 
 /** The voices of the languages a call speaks. */

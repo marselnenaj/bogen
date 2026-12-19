@@ -61,18 +61,25 @@ export class LocalPersona implements PersonaEngine {
   /** Which backend llama.cpp chose: vulkan, cuda, metal or false for the CPU. */
   gpu: string | false = false;
   private queue: Promise<unknown> = Promise.resolve();
+  private disposed = false;
 
   constructor(private readonly opts: LocalPersonaOptions) {}
 
   warm(): Promise<void> {
+    if (this.disposed) return Promise.reject(new Error('The local voice session is closed.'));
     this.loading ??= (async () => {
       this.llamaMod = await import('node-llama-cpp');
       const llama = await this.llamaMod.getLlama({ gpu: this.opts.gpu ?? 'auto', logLevel: this.llamaMod.LlamaLogLevel.error });
       this.gpu = llama.gpu;
-      this.model = await llama.loadModel({ modelPath: this.opts.modelPath });
-      this.context = await this.model.createContext({ contextSize: 8192 });
-      this.session = new this.llamaMod.LlamaChatSession({ contextSequence: this.context.getSequence() });
+      const model = await llama.loadModel({ modelPath: this.opts.modelPath });
+      if (this.disposed) { await model.dispose().catch(() => undefined); throw new Error('The local voice session is closed.'); }
+      this.model = model;
+      const context = await model.createContext({ contextSize: 8192 });
+      if (this.disposed) { await context.dispose().catch(() => undefined); await model.dispose().catch(() => undefined); this.model = null; throw new Error('The local voice session is closed.'); }
+      this.context = context;
+      this.session = new this.llamaMod.LlamaChatSession({ contextSequence: context.getSequence() });
     })();
+    this.loading.catch(() => { this.loading = null; });
     return this.loading;
   }
 
@@ -110,8 +117,11 @@ export class LocalPersona implements PersonaEngine {
   }
 
   async dispose(): Promise<void> {
-    await this.context?.dispose();
-    await this.model?.dispose();
+    this.disposed = true;
+    await this.queue.catch(() => undefined);
+    await this.loading?.catch(() => undefined);
+    await this.context?.dispose().catch(() => undefined);
+    await this.model?.dispose().catch(() => undefined);
     this.session = null;
     this.context = null;
     this.model = null;
@@ -149,11 +159,12 @@ class ClaudeSession {
   private turns = 0;
   private queue: Promise<unknown> = Promise.resolve();
   private starting: Promise<void> | null = null;
+  private generation = 0;
 
   constructor(private readonly opts: SessionOptions) {}
 
   warm(): Promise<void> {
-    this.starting ??= this.open();
+    this.starting ??= this.open(this.generation);
     return this.starting;
   }
 
@@ -163,30 +174,52 @@ class ClaudeSession {
   /** Whether all asked turns have been answered: then it can be closed without losing one. */
   idle(): Promise<void> { return this.queue.then(() => undefined); }
 
-  private async open(): Promise<void> {
-    this.dir = await mkdtemp(join(tmpdir(), 'bogen-voice-'));
-    const mcp = join(this.dir, 'mcp.json');
-    await writeFile(mcp, '{"mcpServers":{}}', { mode: 0o600 });
-    // On Windows the CLI is found without a shell, an npm shim run as node <script> (win-exec.ts).
-    const plan = planCommand(this.opts.command ?? 'claude', [
-      '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
-      '--mcp-config', mcp, '--strict-mcp-config', '--tools', '', '--permission-mode', 'dontAsk',
-      '--no-session-persistence', '--disable-slash-commands',
-      '--model', this.opts.model ?? 'opus',
-      ...(this.opts.effort ? ['--effort', this.opts.effort] : []),
-      '--append-system-prompt', this.opts.system ? `${CLAUDE_SYSTEM}\n\n${this.opts.system}` : CLAUDE_SYSTEM,
-    ], childEnv());
-    const child = spawn(plan.file, plan.args, { cwd: this.dir, env: childEnv(), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-    this.child = child;
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (d: string) => this.read(d));
-    child.stderr.resume();
-    child.on('exit', () => {
-      this.waiting?.reject(new Error('The voice session ended.'));
-      this.waiting = null;
-      this.child = null;
+  private async open(gen: number): Promise<void> {
+    const dir = await mkdtemp(join(tmpdir(), 'bogen-voice-'));
+    try {
+      const mcp = join(dir, 'mcp.json');
+      await writeFile(mcp, '{"mcpServers":{}}', { mode: 0o600 });
+      if (gen !== this.generation) {
+        await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+        throw new Error('The voice session was closed.');
+      }
+      // On Windows the CLI is found without a shell, an npm shim run as node <script> (win-exec.ts).
+      const plan = planCommand(this.opts.command ?? 'claude', [
+        '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
+        '--mcp-config', mcp, '--strict-mcp-config', '--tools', '', '--permission-mode', 'dontAsk',
+        '--no-session-persistence', '--disable-slash-commands',
+        '--model', this.opts.model ?? 'opus',
+        ...(this.opts.effort ? ['--effort', this.opts.effort] : []),
+        '--append-system-prompt', this.opts.system ? `${CLAUDE_SYSTEM}\n\n${this.opts.system}` : CLAUDE_SYSTEM,
+      ], childEnv());
+      const child = spawn(plan.file, plan.args, { cwd: dir, env: childEnv(), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+      if (gen !== this.generation) {
+        if (process.platform === 'win32') void signalTree(child.pid, 'SIGKILL', { owned: 'tree' });
+        else child.kill();
+        await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+        throw new Error('The voice session was closed.');
+      }
+      this.dir = dir;
+      this.child = child;
+      const fail = (err: Error) => {
+        this.waiting?.reject(err);
+        this.waiting = null;
+        if (this.child === child) this.child = null;
+        this.starting = null;
+        if (this.dir === dir) this.dir = null;
+        void rm(dir, { recursive: true, force: true }).catch(() => undefined);
+      };
+      child.on('error', (err) => fail(err instanceof Error ? err : new Error(String(err))));
+      child.stdin.on('error', (err) => fail(err instanceof Error ? err : new Error(String(err))));
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (d: string) => this.read(d));
+      child.stderr.resume();
+      child.on('exit', () => fail(new Error('The voice session ended.')));
+    } catch (err) {
       this.starting = null;
-    });
+      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+      throw err;
+    }
   }
 
   private read(data: string): void {
@@ -236,38 +269,51 @@ class ClaudeSession {
   /** `reply` settles for the caller (early, on abort); `done` when the CLI has answered this turn, whoever waits. */
   private send(text: string, signal?: AbortSignal, onFirst?: (sentence: string) => void, onText?: (soFar: string) => void): { reply: Promise<PersonaReply>; done: Promise<void> } {
     let markDone!: () => void;
+    let settled = false;
+    const finish = () => { if (!settled) { settled = true; markDone(); } };
     const done = new Promise<void>((r) => { markDone = r; });
     const reply = (async () => {
-      if (this.turns >= CLAUDE_TURNS * 2) { await this.dispose(); this.turns = 0; }
-      await this.warm();
-      if (!this.child) { markDone(); throw new Error('The voice session is not open.'); }
-      this.turns++;
-      return new Promise<PersonaReply>((resolve, reject) => {
-        let given = false;
-        this.waiting = {
-          resolve: (r) => { markDone(); if (!given) resolve(r); },
-          reject: (e) => { markDone(); if (!given) reject(e); },
-          started: performance.now(), first: 0, text: '', ...(onFirst ? { onFirst: (s: string) => { if (!given) onFirst(s); } } : {}),
-          ...(onText ? { onText: (t: string) => { if (!given) onText(t); } } : {}),
-        };
-        // The caller stops waiting; the slot stays, so this turn's answer is not taken for the next one.
-        signal?.addEventListener('abort', () => { given = true; reject(new Error('aborted')); }, { once: true });
-        this.child!.stdin.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } })}\n`);
-      });
+      try {
+        if (this.turns >= CLAUDE_TURNS * 2) { await this.dispose(); this.turns = 0; }
+        await this.warm();
+        if (signal?.aborted) { finish(); throw new Error('aborted'); }
+        if (!this.child) { finish(); throw new Error('The voice session is not open.'); }
+        this.turns++;
+        return await new Promise<PersonaReply>((resolve, reject) => {
+          let given = false;
+          this.waiting = {
+            resolve: (r) => { finish(); if (!given) resolve(r); },
+            reject: (e) => { finish(); if (!given) reject(e); },
+            started: performance.now(), first: 0, text: '', ...(onFirst ? { onFirst: (s: string) => { if (!given) onFirst(s); } } : {}),
+            ...(onText ? { onText: (t: string) => { if (!given) onText(t); } } : {}),
+          };
+          // The caller stops waiting; the slot stays, so this turn's answer is not taken for the next one.
+          signal?.addEventListener('abort', () => { given = true; reject(new Error('aborted')); }, { once: true });
+          this.child!.stdin.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } })}\n`);
+        });
+      } catch (err) {
+        if (!this.waiting) finish();
+        throw err;
+      }
     })();
     reply.catch(() => undefined);
     return { reply, done };
   }
 
   async dispose(): Promise<void> {
-    this.child?.stdin.end();
-    // On Windows an npm shim's node would go and leave the CLI it started: taskkill /T ends both.
-    if (process.platform === 'win32') void signalTree(this.child?.pid, 'SIGKILL', { owned: 'tree' });
-    else this.child?.kill();
+    this.generation++;
+    const child = this.child;
+    const dir = this.dir;
     this.child = null;
     this.starting = null;
-    if (this.dir) await rm(this.dir, { recursive: true, force: true }).catch(() => undefined);
     this.dir = null;
+    this.waiting?.reject(new Error('The voice session ended.'));
+    this.waiting = null;
+    child?.stdin.end();
+    // On Windows an npm shim's node would go and leave the CLI it started: taskkill /T ends both.
+    if (process.platform === 'win32') void signalTree(child?.pid, 'SIGKILL', { owned: 'tree' });
+    else child?.kill();
+    if (dir) await rm(dir, { recursive: true, force: true }).catch(() => undefined);
   }
 }
 

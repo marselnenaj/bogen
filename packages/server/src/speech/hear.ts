@@ -47,13 +47,20 @@ export function pcmOf(wav: Buffer): ArrayBuffer | null {
 export class ResidentWhisper {
   private loading: Promise<WhisperContext> | null = null;
   private queue: Promise<unknown> = Promise.resolve();
+  private disposed = false;
 
   constructor(private readonly modelPath: string, readonly variant: HearVariant) {}
 
   private context(): Promise<WhisperContext> {
+    if (this.disposed) return Promise.reject(new Error('Whisper session closed.'));
     this.loading ??= (async () => {
       const { initWhisper } = await import('@fugood/whisper.node');
-      return initWhisper({ filePath: this.modelPath, useGpu: true }, this.variant);
+      const ctx = await initWhisper({ filePath: this.modelPath, useGpu: true }, this.variant);
+      if (this.disposed) {
+        await ctx.release().catch(() => undefined);
+        throw new Error('Whisper session closed.');
+      }
+      return ctx;
     })();
     this.loading.catch(() => { this.loading = null; });
     return this.loading;
@@ -89,6 +96,8 @@ export class ResidentWhisper {
   }
 
   async release(): Promise<void> {
+    this.disposed = true;
+    await this.queue.catch(() => undefined);
     const ctx = this.loading;
     this.loading = null;
     if (ctx) await (await ctx.catch(() => null))?.release().catch(() => undefined);
@@ -133,7 +142,10 @@ export class ResidentVad {
     return job;
   }
 
-  async release(): Promise<void> { this.loading = null; }
+  async release(): Promise<void> {
+    await this.queue.catch(() => undefined);
+    this.loading = null;
+  }
 }
 
 /** Total speech of whisper.cpp's VAD segments, whose times are in hundredths of a second. */
@@ -243,5 +255,8 @@ export class ResidentParakeet {
     return job;
   }
 
-  async release(): Promise<void> { this.loading = null; }
+  async release(): Promise<void> {
+    await this.queue.catch(() => undefined);
+    this.loading = null;
+  }
 }
