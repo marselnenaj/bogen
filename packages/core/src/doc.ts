@@ -823,7 +823,8 @@ function readComponent(v: unknown): ComponentDef | undefined {
 }
 
 function readNode(id: string, m: Y.Map<unknown>): BogenNode {
-  const style = m.get('style') as Y.Map<string> | undefined;
+  const rawStyle = m.get('style');
+  const style = rawStyle instanceof Y.Map ? (rawStyle as Y.Map<string>).toJSON() : {};
   const n: BogenNode = {
     id,
     type: m.get('type') as NodeType,
@@ -831,7 +832,7 @@ function readNode(id: string, m: Y.Map<unknown>): BogenNode {
     parent: String(m.get('parent')),
     order: String(m.get('order')),
     tag: String(m.get('tag') ?? 'div'),
-    style: style ? style.toJSON() : {},
+    style,
   };
   const shown = readLayerText(m);
   if (typeof shown.text === 'string') n.text = shown.text;
@@ -870,6 +871,7 @@ function readNode(id: string, m: Y.Map<unknown>): BogenNode {
 
 function readThread(id: string, m: Y.Map<unknown>): CommentThread {
   const nodeId = m.get('nodeId');
+  const rawMessages = m.get('messages');
   return {
     id,
     pageId: String(m.get('pageId')),
@@ -877,7 +879,7 @@ function readThread(id: string, m: Y.Map<unknown>): CommentThread {
     x: Number(m.get('x')),
     y: Number(m.get('y')),
     resolved: Boolean(m.get('resolved')),
-    messages: (m.get('messages') as Y.Array<CommentMessage>).toArray(),
+    messages: rawMessages instanceof Y.Array ? (rawMessages as Y.Array<CommentMessage>).toArray() : [],
     ...readSuggestion(m.get('suggestion')),
     ...(m.get('client') === true ? { client: true } : {}),
   };

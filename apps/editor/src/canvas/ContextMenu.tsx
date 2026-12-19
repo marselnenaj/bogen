@@ -47,11 +47,13 @@ export function ContextMenu() {
   useEffect(() => {
     if (!at) return;
     force((n) => n + 1);
+    requestAnimationFrame(() => ref.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus({ preventScroll: true }));
     const close = (e: PointerEvent) => {
       if (!(e.target as HTMLElement).closest('.menu')) set(null);
     };
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
         e.stopPropagation();
         set(null);
       }
@@ -66,6 +68,27 @@ export function ContextMenu() {
   if (!at) return null;
   const hasSelection = editor().selection.length > 0;
   const image = oneImage();
+  const visible: ({ kind: 'sep'; key: string } | { kind: 'item'; id: string; c: NonNullable<ReturnType<typeof commandById>>; disabled: boolean })[] = [];
+  for (const id of image ? [...IMAGE_ITEMS, ...ITEMS] : ITEMS) {
+    if (!id) {
+      if (visible.length && visible.at(-1)?.kind !== 'sep') visible.push({ kind: 'sep', key: `sep-${visible.length}` });
+      continue;
+    }
+    const c = commandById(id);
+    if (!c || (c.when && !c.when())) continue;
+    visible.push({ kind: 'item', id, c, disabled: !hasSelection && Boolean(c.needsSelection) });
+  }
+  if (visible.at(-1)?.kind === 'sep') visible.pop();
+  const onMenuKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+    const buttons = [...(ref.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [])];
+    if (!buttons.length) return;
+    const atIdx = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length - 1 : e.key === 'ArrowDown' ? (atIdx + 1) % buttons.length : (atIdx - 1 + buttons.length) % buttons.length;
+    e.preventDefault();
+    e.stopPropagation();
+    buttons[next]?.focus();
+  };
   // Kept inside the canvas: near the bottom or right edge it opens up or to the left. Taller than the canvas, it scrolls.
   // It is zoomed with the interface size, and a zoomed element's left, top and max height are in zoomed pixels.
   const w = size?.w ?? 224 * scale;
@@ -73,16 +96,13 @@ export function ContextMenu() {
   const left = Math.max(8, Math.min(at.x, camera.width - w - 8));
   const top = Math.max(8, Math.min(at.y, camera.height - h - 8));
   return (
-    <div ref={ref} className="menu" data-ui data-testid="context-menu" style={{ zoom: scale, left: left / scale, top: top / scale, maxHeight: (camera.height - 16) / scale, overflowY: 'auto', visibility: size ? 'visible' : 'hidden' }} role="menu">
-      {(image ? [...IMAGE_ITEMS, ...ITEMS] : ITEMS).map((id, i) => {
-        if (!id) return <div key={i} className="menu-sep" />;
-        const c = commandById(id);
-        if (!c || (c.when && !c.when())) return null;
-        const disabled = !hasSelection && c.needsSelection;
+    <div ref={ref} className="menu" data-ui data-testid="context-menu" style={{ zoom: scale, left: left / scale, top: top / scale, maxHeight: (camera.height - 16) / scale, overflowY: 'auto', visibility: size ? 'visible' : 'hidden' }} role="menu" onKeyDown={onMenuKey}>
+      {visible.map((entry) => {
+        if (entry.kind === 'sep') return <div key={entry.key} className="menu-sep" role="separator" />;
         return (
-          <button key={id} role="menuitem" className="menu-item" disabled={disabled} onClick={() => { set(null); runCommand(id); }}>
-            <span>{t(c.title)}</span>
-            <span className="menu-keys">{displayKeys(c)}</span>
+          <button key={entry.id} type="button" role="menuitem" className="menu-item" disabled={entry.disabled} onClick={() => { set(null); runCommand(entry.id); }}>
+            <span>{t(entry.c.title)}</span>
+            <span className="menu-keys">{displayKeys(entry.c)}</span>
           </button>
         );
       })}

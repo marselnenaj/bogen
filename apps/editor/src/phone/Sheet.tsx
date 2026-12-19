@@ -26,6 +26,13 @@ export function Sheet({ title, aside, head, dark, full, foot, onClose, testId, c
   const drag = useRef<{ id: number; y0: number; t: number; dy: number; v: number } | null>(null);
   const [dy, setDy] = useState(0);
   const grab = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [onClose]);
   // Dragging the handle is not a scroll: without this, a fast pull ends in a fling, and the browser
   // spends the next tap anywhere on stopping it. React's own touch listeners are passive.
   useEffect(() => {
@@ -72,7 +79,7 @@ export function Sheet({ title, aside, head, dark, full, foot, onClose, testId, c
       aria-label={typeof title === 'string' ? title : undefined}
     >
       <div ref={grab} className="pf-grab" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} data-testid="pf-sheet-grab">
-        <div className="pf-handle" role="button" tabIndex={0} aria-label={t('Close')} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') onClose(); }}><span /></div>
+        <div className="pf-handle" role="button" tabIndex={0} aria-label={t('Close')} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClose(); } }}><span /></div>
         {title !== undefined ? (
           <div className="pf-sheet-head">
             <h2 className="pf-sheet-title">{title}</h2>

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ChevronLeft, ChevronRight, Link2, Maximize, RotateCcw, X } from 'lucide-react';
+import { ArrowLeft, Check, ChevronLeft, ChevronRight, Link2, Maximize, RotateCcw, X } from 'lucide-react';
 import type { ProtoTransition } from '@bogen/core';
 import { DocumentFonts, WorldStyles } from '../canvas/Canvas.tsx';
 import { NodeView } from '../canvas/NodeView.tsx';
 import { Session, setSession } from '../doc/session.ts';
 import { useSnapVersion } from '../doc/hooks.ts';
+import { useSettings } from '../state/settings.ts';
 import { copyText, IconButton, NumberField, Segmented } from '../ui/controls.tsx';
 import { interactionCss, neighbour, type ArtboardEntry } from './preview-model.ts';
 import { usePrototype } from './prototype-run.ts';
@@ -53,27 +54,38 @@ function PreviewBody({ session, fileId, initial }: { session: Session; fileId: s
   const [device, setDevice] = useState('window');
   const [custom, setCustom] = useState<number | null>(null);
   const [present, setPresent] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const motion = useSettings((s) => s.motion);
+  const shownRef = useRef<Shown | null>(null);
+  shownRef.current = shown;
   const counter = useRef(0);
   const timer = useRef(0);
-  const reduced = useRef(matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const copyTimer = useRef(0);
+  const reduced = motion === 'reduced' || matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  useEffect(() => () => {
+    clearTimeout(timer.current);
+    clearTimeout(copyTimer.current);
+  }, []);
 
   const go = useCallback((id: string, transition: ProtoTransition = 'none', ms = 300) => {
-    setShown((cur) => {
-      if (cur?.id === id) return cur;
-      const animated = transition !== 'none' && ms > 0 && !reduced.current;
-      if (cur && animated) {
-        setLeaving({ ...cur, transition, ms });
-        setEnter({ transition, ms });
-        clearTimeout(timer.current);
-        timer.current = window.setTimeout(() => { setLeaving(null); setEnter(null); }, ms + 40);
-      } else {
-        setLeaving(null);
-        setEnter(null);
-      }
-      return { id, key: ++counter.current };
-    });
+    const cur = shownRef.current;
+    if (cur?.id === id) return;
+    const animated = transition !== 'none' && ms > 0 && !reduced;
+    clearTimeout(timer.current);
+    if (cur && animated) {
+      setLeaving({ ...cur, transition, ms });
+      setEnter({ transition, ms });
+      timer.current = window.setTimeout(() => { setLeaving(null); setEnter(null); }, ms + 40);
+    } else {
+      setLeaving(null);
+      setEnter(null);
+    }
+    const next = { id, key: ++counter.current };
+    shownRef.current = next;
+    setShown(next);
     history.replaceState(null, '', hashFor(fileId, id));
-  }, [fileId]);
+  }, [fileId, reduced]);
 
   useEffect(() => {
     if (!shown && boards.length) go(boards.find((b) => b.id === initial)?.id ?? boards[0]!.id);
@@ -143,7 +155,11 @@ function PreviewBody({ session, fileId, initial }: { session: Session; fileId: s
   const css = useMemo(() => interactionCss(session.snap.nodes.values()), [session, version]);
   const t = useT();
   const ownMain = useMemo(() => (shown ? hasMain(session, shown.id) : false), [session, shown, version]);
-  const copyLink = () => void copyText(location.href);
+  const copyLink = () => void copyText(location.href).then(() => {
+    setCopied(true);
+    clearTimeout(copyTimer.current);
+    copyTimer.current = window.setTimeout(() => setCopied(false), 1500);
+  });
 
   return (
     <div className={`pv${present ? ' is-present' : ''}`} data-testid="preview">
@@ -165,7 +181,7 @@ function PreviewBody({ session, fileId, initial }: { session: Session; fileId: s
               <IconButton icon={<RotateCcw size={15} />} title="Start the prototype again, from its first screen and its variables' starting values" onClick={run.restart} testId="preview-restart" />
             </>
           ) : null}
-          <IconButton icon={<Link2 size={15} />} title="Copy the link to this preview" onClick={copyLink} testId="preview-copy" />
+          <IconButton icon={copied ? <Check size={15} /> : <Link2 size={15} />} title={copied ? t('Copied') : 'Copy the link to this preview'} active={copied} onClick={copyLink} testId="preview-copy" />
           <IconButton icon={<Maximize size={15} />} title="Present full screen (F)" onClick={startPresent} testId="preview-present" />
           <a className="icon-btn" href={`#/file/${fileId}`} title="Close preview (Esc)" aria-label="Close preview"><X size={15} /></a>
         </header>
@@ -190,7 +206,12 @@ function PreviewBody({ session, fileId, initial }: { session: Session; fileId: s
         </div>
         {!boards.length ? <div className="pv-empty">This file has nothing to preview yet.</div> : null}
       </div>
-      {present ? <div className="pv-count" data-testid="preview-count">{samePage.findIndex((b) => b.id === current?.id) + 1} / {samePage.length}</div> : null}
+      {present ? (
+        <div className="pv-count" data-testid="preview-count">
+          <span>{samePage.findIndex((b) => b.id === current?.id) + 1} / {samePage.length}</span>
+          <button type="button" className="icon-btn" title={t('Close ({shortcut})', { shortcut: 'Esc' })} aria-label={t('Close ({shortcut})', { shortcut: 'Esc' })} onClick={exitPresent} data-testid="preview-exit-present"><X size={14} /></button>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -200,14 +221,18 @@ export function Preview({ fileId, artboardId }: { fileId: string; artboardId?: s
   const [s, setS] = useState<Session | null>(null);
   const [synced, setSynced] = useState(false);
   useEffect(() => {
+    let live = true;
+    setSynced(false);
     const session = new Session(fileId);
     // A viewer, not a collaborator: nobody sees a cursor or a selection from here, and nothing is written.
     session.provider.awareness.setLocalState(null);
     setSession(session);
     setS(session);
-    const onSync = (ok: boolean) => { if (ok) setSynced(true); };
+    const onSync = (ok: boolean) => { if (live && ok) setSynced(true); };
     session.provider.on('sync', onSync);
+    void session.offline?.loaded.then((had) => { if (live && had) setSynced(true); });
     return () => {
+      live = false;
       session.provider.off('sync', onSync);
       setSession(null);
       session.destroy();

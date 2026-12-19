@@ -103,6 +103,13 @@ export function acceptRevision(doc: BogenDoc, id: string, by: string, origin: un
   const conflicts = revisionConflicts(doc, rev);
   const open = conflicts.filter((c) => !(typeof resolve === 'string' ? resolve : resolve?.[c.original]));
   if (open.length) throw new ProposalConflictError(open);
+  // Pre-validate every live copy target before mutating, because Yjs transact() does not roll back on throw.
+  for (const copy of rev.copies) {
+    if (!doc.nodes.has(copy)) continue;
+    const mark = proposalMark(doc, copy);
+    if (!mark) continue;
+    if (!doc.nodes.has(mark.of)) throw new Error('The layer this proposal would replace is gone.');
+  }
   const kept: string[] = [];
   const moved: string[] = [];
   doc.transact(() => {

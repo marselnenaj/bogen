@@ -66,12 +66,17 @@ export class Mic {
 
   async start(): Promise<void> {
     this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
-    this.ctx = new AudioContext();
-    const source = this.ctx.createMediaStreamSource(this.stream);
-    this.node = this.ctx.createScriptProcessor(2048, 1, 1);
-    this.node.onaudioprocess = (e) => this.frame(e.inputBuffer.getChannelData(0), e.inputBuffer.sampleRate);
-    source.connect(this.node);
-    this.node.connect(this.ctx.destination);
+    try {
+      this.ctx = new AudioContext();
+      const source = this.ctx.createMediaStreamSource(this.stream);
+      this.node = this.ctx.createScriptProcessor(2048, 1, 1);
+      this.node.onaudioprocess = (e) => this.frame(e.inputBuffer.getChannelData(0), e.inputBuffer.sampleRate);
+      source.connect(this.node);
+      this.node.connect(this.ctx.destination);
+    } catch (err) {
+      this.stop();
+      throw err;
+    }
   }
 
   stop(): void {

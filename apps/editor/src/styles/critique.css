@@ -168,6 +168,10 @@
   .crit-stages li.is-now .crit-bar::after { display: none; }
   .crit-light, .crit-print > img { transition: none; }
 }
+:root[data-ui-motion='reduced'] :is(.crit-mark, .crit-stages li.is-now .crit-bar, .crit-fixing-dot, .crit-print.is-lit) { animation: none; }
+:root[data-ui-motion='reduced'] .crit-stages li.is-now .crit-bar { background: var(--crit-amber); }
+:root[data-ui-motion='reduced'] .crit-stages li.is-now .crit-bar::after { display: none; }
+:root[data-ui-motion='reduced'] :is(.crit-light, .crit-print > img) { transition: none; }
 
 /* Phone width: a full sheet, one column, 44 px targets. */
 @media (max-width: 560px) {

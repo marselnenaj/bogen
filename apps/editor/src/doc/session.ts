@@ -1,4 +1,4 @@
-import { brandUndoScope, BogenDoc, hostedFamilies, overrideFamilies, Y } from '@bogen/core';
+import { brandUndoScope, BogenDoc, glyphFontsUndoScope, hostedFamilies, overrideFamilies, Y } from '@bogen/core';
 import { WebsocketProvider } from 'y-websocket';
 import { OfflineDoc } from './offline.ts';
 import { PhoneLink } from './phone-link.ts';
@@ -85,7 +85,7 @@ export class Session {
     // Presence is keyed by the Yjs id: when this tab switches the id it writes with, others see it under the new
     // one, and the old one leaves.
     this.offSwitch = this.writer.onSwitch(() => moveAwareness(this.provider.awareness, this.y.clientID));
-    this.undo = new Y.UndoManager([this.doc.nodes, this.doc.pages, this.doc.tokens, this.doc.meta, this.doc.modes, this.doc.textStyles, this.doc.variables, ...brandUndoScope(this.doc)], { trackedOrigins: new Set([LOCAL]), captureTimeout: 0 });
+    this.undo = new Y.UndoManager([this.doc.nodes, this.doc.pages, this.doc.tokens, this.doc.meta, this.doc.modes, this.doc.textStyles, this.doc.variables, ...brandUndoScope(this.doc), ...glyphFontsUndoScope(this.doc)], { trackedOrigins: new Set([LOCAL]), captureTimeout: 0 });
     // A switch of branch, from anywhere, empties Ctrl+Z: its steps were made on the branch that was live before.
     this.stopCheckoutWatch = clearUndoOnCheckout(this.y, this.undo);
   }

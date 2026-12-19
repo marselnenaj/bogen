@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { onServerEvent } from '../lib/events.ts';
 import { useT } from '../i18n/react.ts';
 import { formatDate, formatDateTime } from '../i18n/format.ts';
@@ -30,13 +30,9 @@ export function ExtensionApproval() {
     return onServerEvent((e) => { if (e.t === 'extension') load(); });
   }, [load]);
   const request = requests[0];
-  useEffect(() => {
+  const returnFocus = useRef<Element | null>(null);
+  const decide = useCallback(async (allow: boolean) => {
     if (!request) return;
-    const timer = window.setTimeout(load, Math.max(0, request.expiresAt - Date.now()) + 500);
-    return () => clearTimeout(timer);
-  }, [request, load]);
-  if (!request) return null;
-  const decide = async (allow: boolean) => {
     setBusy(true);
     setError('');
     try {
@@ -47,7 +43,22 @@ export function ExtensionApproval() {
     } finally {
       setBusy(false);
     }
-  };
+  }, [request, load]);
+  useEffect(() => {
+    if (!request) return;
+    returnFocus.current = document.activeElement;
+    const timer = window.setTimeout(load, Math.max(0, request.expiresAt - Date.now()) + 500);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) { e.preventDefault(); e.stopPropagation(); void decide(false); }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('keydown', onKey, true);
+      if (returnFocus.current instanceof HTMLElement && returnFocus.current.isConnected) returnFocus.current.focus({ preventScroll: true });
+    };
+  }, [request, load, busy, decide]);
+  if (!request) return null;
   return (
     <div className="dialog-scrim extension-scrim" data-ui>
       <div className="dialog extension-approve" role="alertdialog" aria-modal="true" aria-labelledby="extension-approve-title" data-testid="extension-approve">
@@ -61,8 +72,8 @@ export function ExtensionApproval() {
         </dl>
         {error ? <p className="extension-error" role="alert">{error}</p> : null}
         <footer className="extension-actions">
-          <button type="button" className="btn" disabled={busy} onClick={() => void decide(false)} data-testid="extension-deny">{t('Deny')}</button>
-          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void decide(true)} data-testid="extension-allow" autoFocus>{t('Allow')}</button>
+          <button type="button" className="btn" disabled={busy} onClick={() => void decide(false)} data-testid="extension-deny" autoFocus>{t('Deny')}</button>
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void decide(true)} data-testid="extension-allow">{t('Allow')}</button>
         </footer>
       </div>
     </div>

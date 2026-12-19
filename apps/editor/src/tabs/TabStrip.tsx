@@ -91,8 +91,9 @@ export function TabStrip() {
     const id = (e.target as HTMLElement).dataset.tab;
     if (id === undefined) return;
     const at = ids.indexOf(id || null);
-    if (e.key === 'ArrowRight') focusAt(at + 1);
-    else if (e.key === 'ArrowLeft') focusAt(at - 1);
+    const rtl = document.dir === 'rtl';
+    if (e.key === 'ArrowRight') focusAt(at + (rtl ? -1 : 1));
+    else if (e.key === 'ArrowLeft') focusAt(at + (rtl ? 1 : -1));
     else if (e.key === 'Home') focusAt(0);
     else if (e.key === 'End') focusAt(ids.length - 1);
     else if ((e.key === 'Delete' || e.key === 'Backspace') && id) {

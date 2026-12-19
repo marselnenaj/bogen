@@ -1,10 +1,10 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ChevronRight, Phone, PhoneMissed, PhoneOff, X } from 'lucide-react';
 import { spokenName } from '@bogen/core';
 import { useT } from '../i18n/react.ts';
 import { useEditor } from '../state/store.ts';
 import { usePhone } from '../lib/phone.ts';
-import { backToCall, dismissEnded, startCall, useCall, type CallNoteFile } from './call-session.ts';
+import { backToCall, dismissEnded, holdToTalk, startCall, useCall, type CallNoteFile } from './call-session.ts';
 import { CallHead, CallMore, clock, EndButton, isLive, liveWords, lookOf, MuteButton, retryCall, runnerName, subOf, titleOf } from './CallStrip.tsx';
 import { CallSettingsHost } from './CallSettings.tsx';
 import { agentName, answerIncoming, declineIncoming, dismissMissed, replyInWriting, useIncoming } from './incoming.ts';
@@ -40,20 +40,36 @@ function RingHair({ from, until }: { from: number; until: number }) {
 function ActiveBar() {
   const t = useT();
   const s = useCall((x) => x);
+  const [holding, setHolding] = useState(false);
   const editorFile = useRouteFile();
   const look = lookOf(s);
   const live = isLive(look);
   const agent = runnerName();
   const fileName = s.fileName ?? t('this design');
   const back = editorFile === s.fileId ? t('Open the call') : t('Back to the call in {file}', { file: fileName });
+  const releaseHold = () => { setHolding(false); holdToTalk(false); };
   return (
     <section className={`callbar is-${look}`} aria-label={t('Call with the agent')} data-testid="callbar" data-file={s.fileId ?? ''} data-look={look}>
       <button type="button" className="callbar-go" onClick={() => backToCall()} aria-label={`${back}. ${titleOf(s, look, agent, t)}. ${subOf(s, look, agent, t)}`} title={back} data-testid="callbar-back" disabled={!s.fileId}>
         <CallHead s={s} look={look} agent={agent} testIds={{ title: 'callbar-title', sub: 'callbar-sub' }} where="bar" />
       </button>
-      <span className="call-live" aria-live="polite">{liveWords(s, look, agent, t)}</span>
+      <span className="call-live" role={look === 'error' ? 'alert' : undefined} aria-live={look === 'error' ? undefined : 'polite'}>{look === 'error' ? (s.errorKind === 'mic' ? t('Allow the microphone in the site settings, then try again.') : (s.error ?? titleOf(s, look, agent, t))) : liveWords(s, look, agent, t)}</span>
       <span className="callbar-controls">
         {look === 'error' ? <button type="button" className="call-btn is-strong" onClick={retryCall} data-testid="callbar-retry">{t('Try again')}</button> : null}
+        {live && s.mode === 'hold' ? (
+          <button
+            type="button"
+            className="call-btn"
+            aria-pressed={holding}
+            onPointerDown={(e) => { try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* synthetic */ } setHolding(true); holdToTalk(true); }}
+            onPointerUp={releaseHold}
+            onPointerCancel={releaseHold}
+            onBlur={releaseHold}
+            onKeyDown={(e) => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); setHolding(true); holdToTalk(true); } }}
+            onKeyUp={(e) => { if (e.key === ' ' || e.key === 'Enter') releaseHold(); }}
+            data-testid="callbar-hold"
+          >{t('Hold to talk')}</button>
+        ) : null}
         <MuteButton testId="callbar-mute" disabled={!live || look === 'connecting' || look === 'reconnecting'} />
         <CallMore testId="callbar-more" inBar />
         <span className="call-gap" />

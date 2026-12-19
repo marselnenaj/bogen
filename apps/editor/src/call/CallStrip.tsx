@@ -134,7 +134,7 @@ export function CallHead({ s, look, agent, testIds, where }: { s: CallState; loo
 
 /** What a screen reader hears when the state changes: only the changes that matter. */
 export function liveWords(s: CallState, look: Look, agent: string, t: ReturnType<typeof useT>): string {
-  if (look === 'agent' || look === 'working' || look === 'reconnecting' || look === 'connecting') return titleOf(s, look, agent, t);
+  if (look === 'agent' || look === 'working' || look === 'reconnecting' || look === 'connecting' || look === 'muted' || look === 'error') return titleOf(s, look, agent, t);
   if (look === 'moved') return t('The call is in {file} now', { file: s.followed!.name });
   return '';
 }

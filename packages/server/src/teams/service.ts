@@ -190,7 +190,10 @@ export class TeamService {
     if (this.pushTimer) clearTimeout(this.pushTimer);
     await this.flushOutbox();
     this.dropWriterProvider();
-    await Promise.all(this.servers.map((s) => new Promise<void>((r) => s.close(() => r()))));
+    await Promise.all(this.servers.map((s) => new Promise<void>((r) => {
+      s.close(() => r());
+      s.closeAllConnections();
+    })));
     this.servers = [];
   }
 
@@ -521,7 +524,8 @@ export class TeamService {
   async adopt(body: unknown): Promise<void> {
     const b = body as { team?: string; ops?: Op[]; person?: string; personName?: string; urls?: string[] };
     if (!b || !KEY_TEXT.test(String(b.team)) || !Array.isArray(b.ops)) throw new HttpError(400, 'Not a team.');
-    const r = replay(String(b.team), b.ops);
+    const boundedOps = b.ops.slice(0, 20_000);
+    const r = replay(String(b.team), boundedOps);
     const member = r.state.members.get(String(b.person));
     if (!member?.devices.has(this.identity.device.ed.pub)) throw new HttpError(403, 'This device is not in that team.');
     if (this.identity.personPub && this.identity.personPub !== b.person) throw new HttpError(409, 'This device belongs to another person.');
@@ -530,10 +534,11 @@ export class TeamService {
       this.identity.personName = String(b.personName ?? member.name).slice(0, 100);
       await this.store.saveIdentity(this.identity);
     }
+    const keptOps = boundedOps.filter((o) => r.keep.has(o?.id));
     const existing = this.teams.get(String(b.team));
-    if (existing) await this.takeOps(existing, b.ops);
+    if (existing) await this.takeOps(existing, keptOps);
     else {
-      await this.store.saveLog(String(b.team), b.ops);
+      await this.store.saveLog(String(b.team), keptOps);
       await this.load(String(b.team));
     }
   }
@@ -1091,7 +1096,10 @@ export class TeamService {
     if (!Number.isInteger(next.port) || next.port < 1024 || next.port > 65535) throw new HttpError(400, 'Use a port from 1024 to 65535.');
     this.transports = next;
     await this.store.saveTransports(next);
-    await Promise.all(this.servers.map((s) => new Promise<void>((r) => s.close(() => r()))));
+    await Promise.all(this.servers.map((s) => new Promise<void>((r) => {
+      s.close(() => r());
+      s.closeAllConnections();
+    })));
     this.servers = [];
     await this.listen();
   }

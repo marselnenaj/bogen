@@ -189,12 +189,25 @@ class Voice {
     const chosen = chosenVoice(language);
     const key = `${language}:${chosen ?? ''}:${text}`;
     const hit = this.cache.get(key);
-    if (hit) return hit;
+    if (hit) {
+      this.cache.delete(key);
+      this.cache.set(key, hit);
+      return hit;
+    }
     const got = fetch('/api/call/say', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, language, ...(chosen ? { voice: chosen } : {}) }) })
       .then(async (r) => { if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `The voice answered ${r.status}.`); return r.blob(); });
-    if (text.length < 60) { this.cache.set(key, got); got.catch(() => this.cache.delete(key)); }
+    if (text.length < 60) {
+      if (this.cache.size >= 50) {
+        const oldest = this.cache.keys().next().value;
+        if (oldest !== undefined) this.cache.delete(oldest);
+      }
+      this.cache.set(key, got);
+      got.catch(() => this.cache.delete(key));
+    }
     return got;
   }
+
+  clearCache(): void { this.cache.clear(); }
 
   warm(texts: string[], language: CallLanguage): void { for (const t of texts) void this.fetch(t, language).catch(() => undefined); }
 
@@ -341,21 +354,25 @@ async function persona(req: PersonaRequest, signal: AbortSignal, onFirst?: (sent
   const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = '';
   let text: string | null = null;
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (value) buffer += value;
-    let nl: number;
-    while ((nl = buffer.indexOf('\n')) >= 0) {
-      const line = buffer.slice(0, nl);
-      buffer = buffer.slice(nl + 1);
-      try {
-        const o = JSON.parse(line) as { first?: string; soFar?: string; text?: string | null };
-        if (typeof o.first === 'string') onFirst?.(o.first);
-        else if (typeof o.soFar === 'string') onText?.(o.soFar);
-        else text = o.text ?? null;
-      } catch { /* a broken line is skipped */ }
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (value) buffer += value;
+      let nl: number;
+      while ((nl = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, nl);
+        buffer = buffer.slice(nl + 1);
+        try {
+          const o = JSON.parse(line) as { first?: string; soFar?: string; text?: string | null };
+          if (typeof o.first === 'string') onFirst?.(o.first);
+          else if (typeof o.soFar === 'string') onText?.(o.soFar);
+          else text = o.text ?? null;
+        } catch { /* a broken line is skipped */ }
+      }
+      if (done) break;
     }
-    if (done) break;
+  } finally {
+    reader.cancel().catch(() => undefined);
   }
   return text;
 }
@@ -583,6 +600,8 @@ async function joinWavs(wavs: Blob[]): Promise<Blob> {
 }
 
 async function transcribe(wav: Blob, ms: number): Promise<void> {
+  const myCallId = callId;
+  if (!state.active || !myCallId) return;
   voice.waitingSince = performance.now();
   let text = '';
   let meta: { engine?: string; speechMs?: number; dropped?: NoiseReason; replaces?: number } = {};
@@ -595,18 +614,22 @@ async function transcribe(wav: Blob, ms: number): Promise<void> {
   try {
     const w = where();
     const audio = together ? await joinWavs([...pieces.pieces, wav]) : wav;
+    if (!state.active || callId !== myCallId) return;
     const q = new URLSearchParams({ language: state.language, ...(w.fileId ? { fileId: w.fileId } : {}), ...(w.pageId ? { pageId: w.pageId } : {}), ...(state.hear === 'whisper' ? { engine: 'whisper' } : {}) });
     const r = await fetch(`/api/call/listen?${q}`, { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: audio });
     const body = await r.json() as { text?: string; error?: string; engine?: string; speechMs?: number; dropped?: NoiseReason; heard?: string };
+    if (!state.active || callId !== myCallId) return;
     if (!r.ok) throw new Error(body.error ?? `Listening answered ${r.status}.`);
     text = (body.text ?? '').trim();
     meta = { ...(body.engine ? { engine: body.engine } : {}), ...(typeof body.speechMs === 'number' ? { speechMs: body.speechMs } : {}), ...(body.dropped ? { dropped: body.dropped } : {}) };
     // A stretch taken for noise comes back without words; what Whisper wrote anyway goes to the record, not the call.
     if (body.dropped && body.heard) text = body.heard.trim();
   } catch (err) {
-    set({ error: (err as Error).message });
+    if (state.active && callId === myCallId) set({ error: (err as Error).message });
+  } finally {
+    pieces.hearing = Math.max(0, pieces.hearing - 1);
   }
-  pieces.hearing--;
+  if (!state.active || callId !== myCallId) return;
   event({ t: 'transcribed', empty: !text || Boolean(meta.dropped) });
   const before = brain?.openParts ?? 0;
   brain?.segment(text, ms, { ...meta, ...(replaces && text && !meta.dropped ? { replaces } : {}) });
@@ -892,10 +915,14 @@ function sayRule(de: string, en: string, language: CallLanguage): void {
 function obey(command: CallCommand, language: CallLanguage, quiet = false): void {
   if (command === 'stop') {
     voice.stop();
+  voice.clearCache();
+  pieces.pieces = []; pieces.parts = 0; pieces.ms = 0; pieces.hearing = 0;
     if (tracked.active && tracked.runId) void api.stopRun(tracked.runId);
     if (!quiet) sayRule('Okay, ich höre auf.', 'Okay, stopping.', language);
   } else if (command === 'undo') {
     voice.stop();
+  voice.clearCache();
+  pieces.pieces = []; pieces.parts = 0; pieces.ms = 0; pieces.hearing = 0;
     const runId = tracked.lastRunId ?? (inCallFile() ? [...editor().prompt.messages].reverse().find((x) => x.runId)?.runId : undefined);
     const fileId = state.fileId;
     if (!runId || !fileId) { sayRule('Ich habe noch nichts geändert.', 'I have not changed anything yet.', language); return; }
@@ -998,7 +1025,8 @@ export async function startCall(options: { fileId?: string; fileName?: string; a
   if (s.fileId && s.fileId === fileId && location.hash.startsWith(`#/file/${fileId}`)) setChatOpen(true);
   if (endedTimer !== null) window.clearTimeout(endedTimer);
   firstQuestion = options.ask?.trim() || null;
-  callId = newCallId();
+  const myCallId = newCallId();
+  callId = myCallId;
   callSince = Date.now();
   set({
     active: true, connecting: true, turn: 'listening', captions: [], error: null, errorKind: null, latencyMs: null, startedAt: Date.now(), muted: false, working: false,
@@ -1013,6 +1041,7 @@ export async function startCall(options: { fileId?: string; fileName?: string; a
   stopReach = onReachableChange(() => { if (state.active) set({ reconnecting: serverReachable() === false }); });
   stopDialling = repeatSound('dialling', 1600);
   const [status, prefs] = await Promise.all([refreshCallStatus(), loadPreferences()]);
+  if (!state.active || callId !== myCallId) return;
   // "Ab jetzt auf Englisch" from an earlier call, when that language can be spoken here.
   const lang = prefs.filter((p) => p.kind === 'language').at(-1)?.value as CallLanguage | undefined;
   if (lang && lang !== state.language && status?.ready[lang]) set({ language: lang });
@@ -1022,30 +1051,40 @@ export async function startCall(options: { fileId?: string; fileName?: string; a
     set({ connecting: false });
     return;
   }
-  await openMic();
+  await openMic(myCallId);
 }
 
-async function openMic(): Promise<void> {
-  if (mic) return;
-  brain = makeBrain();
-  brain.setMaxWords(wordsFor(state.preferences ?? [], CALL_TIMING.maxWords));
-  brain.setQuiet((state.preferences ?? []).some((p) => p.kind === 'quiet'));
-  mic = new CallMic({
+async function openMic(expectedCallId = callId): Promise<void> {
+  if (mic || !state.active || !expectedCallId || callId !== expectedCallId) return;
+  const createdBrain = makeBrain();
+  createdBrain.setMaxWords(wordsFor(state.preferences ?? [], CALL_TIMING.maxWords));
+  createdBrain.setQuiet((state.preferences ?? []).some((p) => p.kind === 'quiet'));
+  const createdMic = new CallMic({
     onStart: micStart,
     onEnd: micEnd,
     onLevel: (level) => { if (Math.abs(level - state.level) > 0.04) set({ level }); },
   });
-  mic.hold = state.mode === 'hold';
+  createdMic.hold = state.mode === 'hold';
+  brain = createdBrain;
+  mic = createdMic;
   try {
-    await mic.start();
+    await createdMic.start();
   } catch (err) {
-    mic = null;
-    brain = null;
+    createdMic.stop();
+    if (mic === createdMic) mic = null;
+    if (brain === createdBrain) { createdBrain.dispose(); brain = null; }
+    if (!state.active || callId !== expectedCallId) return;
     stopDialling?.();
     stopDialling = null;
     playSound('failed');
     const blocked = (err as Error).name === 'NotAllowedError';
     set({ connecting: false, errorKind: blocked ? 'mic' : 'other', error: blocked ? 'The microphone is blocked for Bogen. Allow it in the browser to talk.' : (err as Error).message });
+    return;
+  }
+  if (!state.active || callId !== expectedCallId) {
+    createdMic.stop();
+    if (mic === createdMic) mic = null;
+    if (brain === createdBrain) { createdBrain.dispose(); brain = null; }
     return;
   }
   stopDialling?.();
@@ -1078,6 +1117,8 @@ export function endCall(options: { handedOn?: boolean } = {}): void {
   if (!state.active) return;
   event({ t: 'hangup' });
   voice.stop();
+  voice.clearCache();
+  pieces.pieces = []; pieces.parts = 0; pieces.ms = 0; pieces.hearing = 0;
   stopDialling?.();
   stopDialling = null;
   mic?.stop();

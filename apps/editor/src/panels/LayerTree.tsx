@@ -112,7 +112,7 @@ const Row = memo(function Row({ id, depth, closed: collapsed, dim, selected, isH
       aria-setsize={total}
       aria-label={node.name || node.tag}
       className={`layer-row${selected ? ' is-selected' : ''}${isHover ? ' is-hover' : ''}${node.hidden || parentHidden ? ' is-hidden' : ''}${node.locked ? ' is-locked' : ''}${dropInside ? ' drop-inside' : ''}${dim ? ' is-context' : ''}${node.component ? ' is-main' : ''}${node.instanceOf !== undefined ? ' is-instance' : ''}${node.virtual && node.virtual.path ? ' is-inside' : ''}${node.slotName !== undefined ? ' is-slot' : ''}`}
-      style={{ paddingLeft: indent(depth), height: 'var(--row)' }}
+      style={{ paddingInlineStart: indent(depth), height: 'var(--row)' }}
       onPointerDown={(e) => onDown(e, id)}
       onDoubleClick={() => editor().set({ renamingLayerId: id })}
       onMouseEnter={() => editor().set({ hoverId: id })}
@@ -172,7 +172,7 @@ const PseudoRow = memo(function PseudoRow({ owner, pseudo, depth, selected, onDo
       aria-selected={selected}
       aria-label={t('{pseudo} of {name}', { pseudo, name: node?.name ?? '' })}
       className={`layer-row is-pseudo${selected ? ' is-selected' : ''}`}
-      style={{ paddingLeft: indent(depth), height: 'var(--row)' }}
+      style={{ paddingInlineStart: indent(depth), height: 'var(--row)' }}
       onPointerDown={(e) => onDown(e, owner)}
       data-testid="layer-pseudo-row"
       data-layer={owner}
@@ -428,7 +428,7 @@ export function LayerTree() {
                 : <Row id={r.id} depth={r.depth} closed={r.closed} dim={r.dim} position={first + i + 1} total={rows.length} selected={selected.has(r.id)} isHover={hoverId === r.id} onDown={onDown} dropInside={drop?.id === r.id && drop.where === 'inside'} />}
             </div>
           ))}
-          {drop && drop.where !== 'inside' ? <div className="layer-drop-line" style={{ top: drop.top - 1, left: INSET + 4 + drop.depth * INDENT }} data-testid="layer-drop-line" /> : null}
+          {drop && drop.where !== 'inside' ? <div className="layer-drop-line" style={{ top: drop.top - 1, insetInlineStart: INSET + 4 + drop.depth * INDENT }} data-testid="layer-drop-line" /> : null}
         </div>
       </div>
     </div>

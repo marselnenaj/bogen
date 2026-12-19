@@ -125,7 +125,8 @@
   .pv-select { min-width: 0; max-width: calc(100vw - 190px); }
 }
 .pv-empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ui-fg-2); }
-.pv-count { position: fixed; right: 12px; bottom: 10px; z-index: 5; padding: var(--space-2xs) var(--space-sm); border-radius: 3px; font-size: var(--text-sm); color: #fff; background: rgb(0 0 0 / 55%); pointer-events: none; }
+.pv-count { position: fixed; inset-inline-end: 12px; bottom: 10px; z-index: 5; display: inline-flex; align-items: center; gap: var(--space-xs); padding: var(--space-2xs) var(--space-sm); border-radius: 3px; font-size: var(--text-sm); color: #fff; background: rgb(0 0 0 / 55%); }
+.pv-count .icon-btn { width: 22px; height: 22px; color: inherit; }
 .pv-frame.is-entering.pv-fade { animation: pv-fade-in var(--pv-ms) ease both; }
 .pv-frame.is-leaving.pv-fade { animation: pv-fade-out var(--pv-ms) ease both; }
 .pv-frame.is-entering.pv-slide-left { animation: pv-from-right var(--pv-ms) ease both; }

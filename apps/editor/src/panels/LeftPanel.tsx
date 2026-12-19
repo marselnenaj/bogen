@@ -79,10 +79,28 @@ function PageList() {
         {pages.map((p, i) => (
           <div
             key={p.id}
+            role="button"
+            tabIndex={renaming === p.id ? -1 : 0}
+            aria-current={p.id === current ? 'page' : undefined}
             className={`page-row${p.id === current ? ' is-active' : ''}${dragging === p.id ? ' is-dragging' : ''}${dropAt === i ? ' drop-before' : ''}${dropAt === i + 1 && i === pages.length - 1 ? ' drop-after' : ''}`}
             onPointerDown={(e) => onRowDown(e, p.id)}
             onClick={() => { if (p.id !== current) editor().set({ pageId: p.id, selection: [], hoverId: null }); }}
             onDoubleClick={() => setRenaming(p.id)}
+            onKeyDown={(e) => {
+              if (renaming === p.id) return;
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                if (p.id !== current) editor().set({ pageId: p.id, selection: [], hoverId: null });
+              } else if (e.key === 'F2') {
+                e.preventDefault();
+                setRenaming(p.id);
+              } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                const rows = [...(listRef.current?.querySelectorAll<HTMLElement>('[data-testid="page-row"]') ?? [])];
+                const idx = rows.indexOf(e.currentTarget);
+                rows[e.key === 'ArrowDown' ? (idx + 1) % rows.length : (idx - 1 + rows.length) % rows.length]?.focus();
+              }
+            }}
             data-testid="page-row"
             data-page-id={p.id}
           >
@@ -119,14 +137,31 @@ function PageList() {
 export function LeftPanel() {
   const t = useT();
   const tab = useEditor((s) => s.leftTab);
+  const tabs: ('layers' | 'tokens' | 'assets' | 'data' | 'brand')[] = ['layers', 'tokens', 'assets', 'data', 'brand'];
+  const onTabsKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+    const btns = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    const at = tabs.indexOf(tab);
+    const rtl = document.dir === 'rtl';
+    let next = at;
+    if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = tabs.length - 1;
+    else {
+      const forward = (e.key === 'ArrowRight' && !rtl) || (e.key === 'ArrowLeft' && rtl);
+      next = forward ? (at + 1) % tabs.length : (at - 1 + tabs.length) % tabs.length;
+    }
+    e.preventDefault();
+    editor().set({ leftTab: tabs[next]! });
+    btns[next]?.focus();
+  };
   return (
     <aside className="panel panel-left" aria-label={t('Layers and pages')} data-testid="left-panel">
-      <div className="tabs" role="tablist" aria-label={t('Left panel')}>
-        <button type="button" role="tab" aria-selected={tab === 'layers'} title={t('Layers ({shortcut})', { shortcut: 'Alt+1' })} className={`tab${tab === 'layers' ? ' is-active' : ''}`} onClick={() => editor().set({ leftTab: 'layers' })} data-testid="tab-layers"><span className="tab-label">{t('Layers')}</span></button>
-        <button type="button" role="tab" aria-selected={tab === 'tokens'} title={t('Tokens ({shortcut})', { shortcut: 'Alt+2' })} className={`tab${tab === 'tokens' ? ' is-active' : ''}`} onClick={() => editor().set({ leftTab: 'tokens' })} data-testid="tab-tokens"><span className="tab-label">{t('Tokens')}</span></button>
-        <button type="button" role="tab" aria-selected={tab === 'assets'} title={t('Assets ({shortcut})', { shortcut: 'Alt+3' })} className={`tab${tab === 'assets' ? ' is-active' : ''}`} onClick={() => editor().set({ leftTab: 'assets' })} data-testid="tab-assets"><span className="tab-label">{t('Assets')}</span></button>
-        <button type="button" role="tab" aria-selected={tab === 'data'} title={t('Data ({shortcut})', { shortcut: 'Alt+4' })} className={`tab${tab === 'data' ? ' is-active' : ''}`} onClick={() => editor().set({ leftTab: 'data' })} data-testid="tab-data"><span className="tab-label">{t('Data')}</span></button>
-        <button type="button" role="tab" aria-selected={tab === 'brand'} title={t('Brand')} className={`tab${tab === 'brand' ? ' is-active' : ''}`} onClick={() => editor().set({ leftTab: 'brand' })} data-testid="tab-brand"><span className="tab-label">{t('Brand')}</span></button>
+      <div className="tabs" role="tablist" aria-label={t('Left panel')} onKeyDown={onTabsKey}>
+        <button type="button" role="tab" aria-selected={tab === 'layers'} tabIndex={tab === 'layers' ? 0 : -1} title={t('Layers ({shortcut})', { shortcut: 'Alt+1' })} className={`tab${tab === 'layers' ? ' is-active' : ''}`} onClick={() => editor().set({ leftTab: 'layers' })} data-testid="tab-layers"><span className="tab-label">{t('Layers')}</span></button>
+        <button type="button" role="tab" aria-selected={tab === 'tokens'} tabIndex={tab === 'tokens' ? 0 : -1} title={t('Tokens ({shortcut})', { shortcut: 'Alt+2' })} className={`tab${tab === 'tokens' ? ' is-active' : ''}`} onClick={() => editor().set({ leftTab: 'tokens' })} data-testid="tab-tokens"><span className="tab-label">{t('Tokens')}</span></button>
+        <button type="button" role="tab" aria-selected={tab === 'assets'} tabIndex={tab === 'assets' ? 0 : -1} title={t('Assets ({shortcut})', { shortcut: 'Alt+3' })} className={`tab${tab === 'assets' ? ' is-active' : ''}`} onClick={() => editor().set({ leftTab: 'assets' })} data-testid="tab-assets"><span className="tab-label">{t('Assets')}</span></button>
+        <button type="button" role="tab" aria-selected={tab === 'data'} tabIndex={tab === 'data' ? 0 : -1} title={t('Data ({shortcut})', { shortcut: 'Alt+4' })} className={`tab${tab === 'data' ? ' is-active' : ''}`} onClick={() => editor().set({ leftTab: 'data' })} data-testid="tab-data"><span className="tab-label">{t('Data')}</span></button>
+        <button type="button" role="tab" aria-selected={tab === 'brand'} tabIndex={tab === 'brand' ? 0 : -1} title={t('Brand')} className={`tab${tab === 'brand' ? ' is-active' : ''}`} onClick={() => editor().set({ leftTab: 'brand' })} data-testid="tab-brand"><span className="tab-label">{t('Brand')}</span></button>
       </div>
       {tab === 'layers' ? (
         <>

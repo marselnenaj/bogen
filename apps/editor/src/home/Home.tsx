@@ -97,11 +97,11 @@ function loadPrefs(): HomePrefs {
 function MoveMenu({ anchor, folders, onPick, onClose }: { anchor: HTMLElement | null; folders: string[]; onPick: (folder: string) => void; onClose: () => void }) {
   const t = useT();
   return (
-    <Popover anchor={anchor} side="below" width={220} onClose={onClose}>
-      <div data-testid="move-menu">
-        <button type="button" className="menu-item" onClick={() => onPick('')} data-testid="move-to-root"><span className="menu-with-icon"><Layers size={13} /> {t('No folder')}</span></button>
+    <Popover anchor={anchor} side="below" width={220} onClose={onClose} focus>
+      <div role="menu" aria-label={t('Move to')} data-testid="move-menu">
+        <button type="button" role="menuitem" className="menu-item" onClick={() => onPick('')} data-testid="move-to-root"><span className="menu-with-icon"><Layers size={13} /> {t('No folder')}</span></button>
         {folders.map((f) => (
-          <button key={f} type="button" className="menu-item" onClick={() => onPick(f)} data-testid="move-to" data-folder-target={f} style={{ paddingLeft: (f.split('/').length - 1) ? `calc(var(--space-sm) + ${(f.split('/').length - 1)} * var(--space-md))` : 'var(--space-sm)' }}>
+          <button key={f} type="button" className="menu-item" role="menuitem" onClick={() => onPick(f)} data-testid="move-to" data-folder-target={f} style={{ paddingInlineStart: (f.split('/').length - 1) ? `calc(var(--space-sm) + ${(f.split('/').length - 1)} * var(--space-md))` : 'var(--space-sm)' }}>
             <span className="menu-with-icon" dir="auto"><Folder size={13} /> {f.split('/').at(-1)}</span>
           </button>
         ))}
@@ -205,22 +205,24 @@ function FileItem({ file, view, selected, selecting, folders, onChanged, onSelec
         {/* A Mac theme's branches, the same way; its card already says it is a Mac theme, so no badge. */}
         {!file.theme && file.macTheme ? <FileThemeLine theme={file.macTheme} badge={false} /> : null}
         {view === 'list' ? <span className="file-folder" dir="auto">{file.folder ?? ''}</span> : null}
-        <button ref={menuRef} type="button" className="icon-btn file-more" title={t('More')} aria-label={t('More for {name}', { name: file.name })} onClick={() => setMenu(!menu)} data-testid="file-menu"><MoreHorizontal size={14} /></button>
+        <button ref={menuRef} type="button" className="icon-btn file-more" title={t('More')} aria-label={t('More for {name}', { name: file.name })} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)} data-testid="file-menu"><MoreHorizontal size={14} /></button>
       </div>
       {menu ? (
-        <Popover anchor={menuRef.current} side="below" width={168} onClose={() => { setMenu(false); setConfirming(false); }}>
-          <button type="button" className="menu-item" data-testid="file-action-rename" onClick={() => { setMenu(false); setRenaming(true); }}><span className="menu-with-icon"><Pencil size={13} /> {t('Rename')}</span></button>
-          <a className="menu-item" href={`/api/files/${file.id}/download`} download data-testid="file-action-download" onClick={() => setMenu(false)}><span className="menu-with-icon"><Download size={13} /> {t('Download {extension}', { extension: '.bogen' })}</span></a>
-          <button type="button" className="menu-item" data-testid="file-action-duplicate" onClick={() => { setMenu(false); void api.duplicateFile(file.id).then(onChanged); }}><span className="menu-with-icon"><Copy size={13} /> {t('Duplicate')}</span></button>
-          <button type="button" className="menu-item" data-testid="file-action-move" onClick={() => { setMenu(false); setMoving(true); }}><span className="menu-with-icon"><FolderInput size={13} /> {t('Move to')}</span></button>
-          <button type="button" className="menu-item" data-testid="file-action-kind" onClick={() => { setMenu(false); setKindOpen(true); }}><span className="menu-with-icon"><Shapes size={13} /> {t('Kind and platforms')}</span></button>
-          {phoneOrigin ? <button type="button" className="menu-item" role="menuitemcheckbox" aria-checked={Boolean(stored?.kept)} data-testid="file-action-keep" title={t('Kept files and their images open without the computer')} onClick={() => { setMenu(false); void setKept(file.id, !stored?.kept, file.name); }}><span className="menu-with-icon">{stored?.kept ? <Check size={13} /> : <span style={{ width: 13 }} />} {t('Keep on this phone')}</span></button> : null}
-          <div className="menu-sep" />
-          {confirming ? (
-            <button type="button" className="menu-item is-danger" data-testid="file-action-delete-confirm" onClick={() => { setMenu(false); void remove(); }}><span className="menu-with-icon"><Trash2 size={13} /> {t('Delete for good')}</span></button>
-          ) : (
-            <button type="button" className="menu-item" data-testid="file-action-delete" onClick={() => setConfirming(true)}><span className="menu-with-icon"><Trash2 size={13} /> {t('Delete')}</span></button>
-          )}
+        <Popover anchor={menuRef.current} side="below" width={168} onClose={() => { setMenu(false); setConfirming(false); }} focus>
+          <div role="menu" aria-label={t('More')}>
+            <button type="button" role="menuitem" className="menu-item" data-testid="file-action-rename" onClick={() => { setMenu(false); setRenaming(true); }}><span className="menu-with-icon"><Pencil size={13} /> {t('Rename')}</span></button>
+            <a role="menuitem" className="menu-item" href={`/api/files/${file.id}/download`} download data-testid="file-action-download" onClick={() => setMenu(false)}><span className="menu-with-icon"><Download size={13} /> {t('Download {extension}', { extension: '.bogen' })}</span></a>
+            <button type="button" role="menuitem" className="menu-item" data-testid="file-action-duplicate" onClick={() => { setMenu(false); void api.duplicateFile(file.id).then(onChanged); }}><span className="menu-with-icon"><Copy size={13} /> {t('Duplicate')}</span></button>
+            <button type="button" role="menuitem" className="menu-item" data-testid="file-action-move" onClick={() => { setMenu(false); setMoving(true); }}><span className="menu-with-icon"><FolderInput size={13} /> {t('Move to')}</span></button>
+            <button type="button" role="menuitem" className="menu-item" data-testid="file-action-kind" onClick={() => { setMenu(false); setKindOpen(true); }}><span className="menu-with-icon"><Shapes size={13} /> {t('Kind and platforms')}</span></button>
+            {phoneOrigin ? <button type="button" className="menu-item" role="menuitemcheckbox" aria-checked={Boolean(stored?.kept)} data-testid="file-action-keep" title={t('Kept files and their images open without the computer')} onClick={() => { setMenu(false); void setKept(file.id, !stored?.kept, file.name); }}><span className="menu-with-icon">{stored?.kept ? <Check size={13} /> : <span style={{ width: 13 }} />} {t('Keep on this phone')}</span></button> : null}
+            <div className="menu-sep" role="separator" />
+            {confirming ? (
+              <button type="button" role="menuitem" className="menu-item is-danger" data-testid="file-action-delete-confirm" onClick={() => { setMenu(false); void remove(); }}><span className="menu-with-icon"><Trash2 size={13} /> {t('Delete for good')}</span></button>
+            ) : (
+              <button type="button" role="menuitem" className="menu-item" data-testid="file-action-delete" onClick={() => setConfirming(true)}><span className="menu-with-icon"><Trash2 size={13} /> {t('Delete')}</span></button>
+            )}
+          </div>
         </Popover>
       ) : null}
       {moving ? <MoveMenu anchor={menuRef.current} folders={folders} onClose={() => setMoving(false)} onPick={(f) => { setMoving(false); void api.moveFile(file.id, f).then(onChanged); }} /> : null}
@@ -256,11 +258,13 @@ function RecentFiles({ files }: { files: FileEntry[] }) {
       <div className="brands-head"><h2 className="brands-title" id="home-recent-title">{t('Recent')}</h2></div>
       <div ref={ref} className="home-recent-row" role="list" aria-labelledby="home-recent-title" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
         {recent.map((file) => (
-          <a key={file.id} role="listitem" className="home-recent-file" href={`#/file/${file.id}`} data-testid="home-recent-file" data-file-id={file.id}>
-            <span className="file-thumb">{file.thumbnail ? <img src={file.thumbnail} alt="" draggable={false} /> : <span className="file-thumb-empty"><svg width={28} height={28} viewBox="0 0 16 16" aria-hidden="true"><path d="M2 14C2 7.4 7.4 2 14 2" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg></span>}</span>
-            <span className="home-recent-name" dir="auto" translate="no" data-title-if-cut="">{file.name}</span>
-            <When at={file.updatedAt} />
-          </a>
+          <div key={file.id} role="listitem" className="home-recent-item">
+            <a className="home-recent-file" href={`#/file/${file.id}`} data-testid="home-recent-file" data-file-id={file.id}>
+              <span className="file-thumb">{file.thumbnail ? <img src={file.thumbnail} alt="" draggable={false} /> : <span className="file-thumb-empty"><svg width={28} height={28} viewBox="0 0 16 16" aria-hidden="true"><path d="M2 14C2 7.4 7.4 2 14 2" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg></span>}</span>
+              <span className="home-recent-name" dir="auto" translate="no" data-title-if-cut="">{file.name}</span>
+              <When at={file.updatedAt} />
+            </a>
+          </div>
         ))}
       </div>
     </section>
@@ -276,7 +280,7 @@ function FolderRow({ node, depth, current, open, dropping, templateCounts, onOpe
   const t = useT();
   return (
     <>
-      <div className={`folder-row${current === node.path ? ' is-active' : ''}${dropping === node.path ? ' is-drop' : ''}`} role="treeitem" aria-selected={current === node.path} aria-level={depth + 1} aria-expanded={node.children.length ? isOpen : undefined} data-testid="folder-row" data-folder={node.path} style={{ paddingLeft: depth ? `calc(var(--space-xs) + ${depth} * var(--space-md))` : 'var(--space-xs)' }}>
+      <div className={`folder-row${current === node.path ? ' is-active' : ''}${dropping === node.path ? ' is-drop' : ''}`} role="treeitem" aria-selected={current === node.path} aria-level={depth + 1} aria-expanded={node.children.length ? isOpen : undefined} data-testid="folder-row" data-folder={node.path} style={{ paddingInlineStart: depth ? `calc(var(--space-xs) + ${depth} * var(--space-md))` : 'var(--space-xs)' }}>
         {node.children.length ? <button type="button" className="layer-toggle" aria-label={isOpen ? t('Collapse') : t('Expand')} tabIndex={-1} onClick={() => onToggle(node.path)}>{isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}</button> : <span className="layer-toggle" />}
         {renaming ? (
           <input
@@ -300,14 +304,16 @@ function FolderRow({ node, depth, current, open, dropping, templateCounts, onOpe
           <button type="button" className="folder-open" onClick={() => onOpen(node.path)}><Folder size={13} aria-hidden="true" /><span className="folder-name" dir="auto">{node.name}</span></button>
         )}
         {node.count + templates ? <span className="folder-count" title={templates ? `${t.n(node.count, '{count} file', '{count} files')} · ${t('Template')}: ${templates}` : undefined}>{node.count + templates}</span> : null}
-        <button ref={ref} type="button" className="icon-btn folder-more" title={t('More')} aria-label={t('More for {name}', { name: node.name })} data-testid="folder-menu" onClick={() => setMenu(!menu)}><MoreHorizontal size={13} /></button>
+        <button ref={ref} type="button" className="icon-btn folder-more" title={t('More')} aria-label={t('More for {name}', { name: node.name })} aria-haspopup="menu" aria-expanded={menu} data-testid="folder-menu" onClick={() => setMenu(!menu)}><MoreHorizontal size={13} /></button>
       </div>
       {menu ? (
-        <Popover anchor={ref.current} side="below" width={168} onClose={() => setMenu(false)}>
-          <button type="button" className="menu-item" onClick={() => { setMenu(false); onRequestNew(node.path); }} data-testid="folder-action-new"><span className="menu-with-icon"><FolderPlus size={13} /> {t('New folder inside')}</span></button>
-          <button type="button" className="menu-item" onClick={() => { setMenu(false); setRenaming(true); }} data-testid="folder-action-rename"><span className="menu-with-icon"><Pencil size={13} /> {t('Rename')}</span></button>
-          <div className="menu-sep" />
-          <button type="button" className="menu-item" onClick={() => { setMenu(false); void api.deleteFolder(node.path).then(onChanged); }} title={t('What is inside moves up one level')} data-testid="folder-action-delete"><span className="menu-with-icon"><Trash2 size={13} /> {t('Remove folder')}</span></button>
+        <Popover anchor={ref.current} side="below" width={168} onClose={() => setMenu(false)} focus>
+          <div role="menu" aria-label={t('More')}>
+            <button type="button" role="menuitem" className="menu-item" onClick={() => { setMenu(false); onRequestNew(node.path); }} data-testid="folder-action-new"><span className="menu-with-icon"><FolderPlus size={13} /> {t('New folder inside')}</span></button>
+            <button type="button" role="menuitem" className="menu-item" onClick={() => { setMenu(false); setRenaming(true); }} data-testid="folder-action-rename"><span className="menu-with-icon"><Pencil size={13} /> {t('Rename')}</span></button>
+            <div className="menu-sep" role="separator" />
+            <button type="button" role="menuitem" className="menu-item" onClick={() => { setMenu(false); void api.deleteFolder(node.path).then(onChanged); }} title={t('What is inside moves up one level')} data-testid="folder-action-delete"><span className="menu-with-icon"><Trash2 size={13} /> {t('Remove folder')}</span></button>
+          </div>
         </Popover>
       ) : null}
       {isOpen ? node.children.map((c) => <FolderRow key={c.path} node={c} depth={depth + 1} current={current} open={open} dropping={dropping} templateCounts={templateCounts} onOpen={onOpen} onToggle={onToggle} onChanged={onChanged} onRequestNew={onRequestNew} />) : null}
@@ -655,7 +661,7 @@ export function Home({ place = 'files' }: { /** Files is Home as it was; Brands 
             <IconButton icon={<FolderPlus size={14} />} title={t('New folder')} onClick={() => setNewIn(prefs.folder ?? '')} testId="folder-new" />
           </div>
           <div role="tree" aria-label={t('Folders')} className="home-tree">
-            <div className={`folder-row${prefs.folder === null ? ' is-active' : ''}${drag?.over === '' ? ' is-drop' : ''}`} role="treeitem" aria-selected={prefs.folder === null} data-testid="folder-all" data-folder="" style={{ paddingLeft: 'var(--space-xs)' }}>
+            <div className={`folder-row${prefs.folder === null ? ' is-active' : ''}${drag?.over === '' ? ' is-drop' : ''}`} role="treeitem" aria-selected={prefs.folder === null} data-testid="folder-all" data-folder="" style={{ paddingInlineStart: 'var(--space-xs)' }}>
               <span className="layer-toggle" />
               <button type="button" className="folder-open" onClick={() => setPref({ folder: null })}><Layers size={13} aria-hidden="true" /><span className="folder-name">{t('All files')}</span></button>
               {listed?.length ? <span className="folder-count">{listed.length}</span> : null}
@@ -682,7 +688,7 @@ export function Home({ place = 'files' }: { /** Files is Home as it was; Brands 
         </nav>
         <main className="home-body">
         <DropZone onFiles={(list) => void openFiles(list)}>
-        {importError ? <div className="error" data-testid="home-import-error">{importError}</div> : null}
+        {importError ? <div className="error" role="alert" data-testid="home-import-error">{importError}</div> : null}
         {importNote ? (
           <div className="home-import-note" role="status" data-testid="home-import-note">
             <span dir="auto">{importNote.text}</span>
@@ -731,6 +737,11 @@ export function Home({ place = 'files' }: { /** Files is Home as it was; Brands 
               <div className="empty-title">{t('The server is not answering')}</div>
               <div className="empty-hint">{t.rich('Start it with {command}, then this page picks it up. {error}', { command: <code>bogen serve</code>, error })}</div>
               <button type="button" className="btn" onClick={load}>{t('Try again')}</button>
+            </div>
+          ) : null}
+          {!error && files === null ? (
+            <div className="home-empty" role="status" data-testid="home-loading">
+              <div className="empty-hint">{t('Reading…')}</div>
             </div>
           ) : null}
           {!error && files && !files.length && !presets.length ? (

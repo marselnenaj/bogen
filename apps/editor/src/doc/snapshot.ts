@@ -16,9 +16,19 @@ function sameRecord(a: Record<string, string> | undefined, b: Record<string, str
   return true;
 }
 
+function sameSpans(a: BogenNode['spans'], b: BogenNode['spans']): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!, y = b[i]!;
+    if (x.start !== y.start || x.end !== y.end || x.href !== y.href || !sameRecord(x.style, y.style)) return false;
+  }
+  return true;
+}
+
 function sameNode(a: BogenNode, b: BogenNode): boolean {
   return a.type === b.type && a.name === b.name && a.parent === b.parent && a.order === b.order && a.tag === b.tag
-    && a.text === b.text && a.src === b.src && a.svg === b.svg && a.artboard === b.artboard && a.hidden === b.hidden && a.locked === b.locked && a.spans === b.spans && a.proto === b.proto
+    && a.text === b.text && a.src === b.src && a.svg === b.svg && a.artboard === b.artboard && a.hidden === b.hidden && a.locked === b.locked && sameSpans(a.spans, b.spans) && a.proto === b.proto
     && sameRecord(a.style, b.style) && sameRecord(a.attrs, b.attrs)
     && a.instanceOf === b.instanceOf && a.slot === b.slot && a.slotName === b.slotName && a.mode === b.mode && a.textStyle === b.textStyle
     && sameValues(a.overrides, b.overrides) && sameValues(a.props, b.props) && JSON.stringify(a.component) === JSON.stringify(b.component)
@@ -281,8 +291,8 @@ export class Snapshot {
     if (known !== undefined) return known ?? undefined;
     const deps = new Set<string>();
     this.tracking = deps;
-    const node = resolveNode(this.source, id);
-    this.tracking = null;
+    let node: BogenNode | undefined;
+    try { node = resolveNode(this.source, id); } finally { this.tracking = null; }
     this.views.set(id, node ?? null);
     this.track(id, deps);
     return node;
@@ -293,8 +303,8 @@ export class Snapshot {
     if (known) return known;
     const deps = new Set<string>();
     this.tracking = deps;
-    const kids = resolveChildren(this.source, id);
-    this.tracking = null;
+    let kids: readonly string[];
+    try { kids = resolveChildren(this.source, id); } finally { this.tracking = null; }
     this.viewKids.set(id, kids);
     this.track(id, deps);
     return kids;

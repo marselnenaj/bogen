@@ -43,7 +43,14 @@
 }
 
 /* iOS zooms the whole page into any field set below 16px when it gets focus, and leaves it zoomed.
-   On a touch screen every field is 16px at least, in the phone layout and in the full editor. */
+   On a touch screen every editor chrome field is 16px at least, without affecting layers inside .bogen-world. */
 @media (pointer: coarse) {
-  input, textarea, select, [contenteditable="true"], [contenteditable=""] { font-size: var(--text-xl) !important; }
+  :is(input, textarea, select, [contenteditable="true"], [contenteditable=""]):not(.bogen-world, .bogen-world *) { font-size: var(--text-xl) !important; }
+}
+
+/* On touch / hover-none devices, reveal action buttons that rely on :hover on desktop. */
+@media (hover: none), (pointer: coarse) {
+  .file-more, .row-action, .css-remove { opacity: 1; }
+  .layer-actions, .thread-actions { display: inline-flex; }
+  .ftab-wrap:not(.is-home) .ftab-close { display: grid; }
 }

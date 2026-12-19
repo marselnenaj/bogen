@@ -5,12 +5,12 @@
   --ui-bg-2: #f6f6f5;
   --ui-bg-3: #ecebea;
   --ui-fg: #1d1d1c;
-  --ui-fg-2: #6d6c69;
+  --ui-fg-2: #666562;
   --ui-border: #e4e3e1;
   /* Dark enough for 4.5:1 as small text on the tinted surfaces too, and for white text on it. */
   --ui-accent: #2560d8;
   --ui-accent-fg: #ffffff;
-  --ui-danger: #d23b3b;
+  --ui-danger: #b3261e;
   /* Text on --ui-danger: white or black, whichever keeps 4.5:1 on the red a theme chose. y is its luminance. */
   --ui-danger-fg: color(from var(--ui-danger) xyz-d65 calc(.9505 * clamp(0, (.179 - y) * 1000, 1)) clamp(0, (.179 - y) * 1000, 1) calc(1.089 * clamp(0, (.179 - y) * 1000, 1)));
   --ui-font: "Source Sans 3 Variable", "Source Sans 3", system-ui, sans-serif;
@@ -18,6 +18,11 @@
   --row: 26px;
   --row-sm: 24px;
   --radius: 4px;
+  --radius-lg: 8px;
+  --z-calldock: 65;
+  --z-dialog: 70;
+  --z-popover: 75;
+  --z-toast: 85;
   --space-2xs: 2px;
   --space-xs: 4px;
   --space-sm: 8px;
@@ -63,6 +68,7 @@
 :root[data-theme-mode='dark'] {
   color-scheme: dark;
   --canvas-bg: color-mix(in oklab, var(--ui-bg) 88%, #000000);
+  --shadow: 0 6px 24px rgb(0 0 0 / 45%), 0 0 0 1px color-mix(in oklab, var(--ui-fg) 12%, transparent);
 }
 :root[data-theme-mode='light'] {
   color-scheme: light;
@@ -140,9 +146,9 @@ body.is-scrubbing, body.is-scrubbing * { cursor: ew-resize !important; }
 }
 .field-input:disabled { color: var(--ui-fg-2); }
 .field-suffix { flex: none; color: var(--fg-3); padding-right: var(--space-sm); font-size: var(--text-sm); }
-.field-select { padding-right: var(--space-lg); }
-.field-select .field-input { padding-right: 0; text-overflow: ellipsis; }
-.field-chevron { position: absolute; right: 4px; color: var(--fg-3); pointer-events: none; }
+.field-select { padding-inline-end: var(--space-lg); }
+.field-select .field-input { padding-inline-end: 0; text-overflow: ellipsis; }
+.field-chevron { position: absolute; inset-inline-end: 4px; color: var(--fg-3); pointer-events: none; }
 select.field-input option { background: var(--ui-bg); color: var(--ui-fg); }
 
 /* The segments fill the whole height, so each is a full target; their transparent border draws the inset look. */
@@ -178,7 +184,7 @@ p.hint { margin-block: var(--space-md); }
 .empty-hint { margin-top: var(--space-2xs); font-size: var(--text-sm); line-height: 1.4; max-width: 36em; }
 
 .popover {
-  position: fixed; z-index: 60; background: var(--ui-bg); border-radius: 6px; box-shadow: var(--shadow); padding: var(--space-sm);
+  position: fixed; z-index: var(--z-popover, 75); background: var(--ui-bg); border-radius: 6px; box-shadow: var(--shadow); padding: var(--space-sm);
   max-height: calc(100 * var(--ui-vh) - 16px); overflow: auto;
 }
 .menu {
@@ -291,8 +297,8 @@ p.hint { margin-block: var(--space-md); }
 .layer-name { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .layer-actions { display: none; flex: none; }
 .layer-actions .icon-btn { width: var(--target); height: var(--target); }
-.layer-row:hover .layer-actions, .layer-row.is-locked .layer-actions, .layer-row.is-hidden .layer-actions { display: inline-flex; }
-.layer-row.is-locked:not(:hover) .layer-actions .icon-btn:not(.is-on), .layer-row.is-hidden:not(:hover) .layer-actions .icon-btn:not(.is-on) { visibility: hidden; }
+.layer-row:hover .layer-actions, .layer-row:focus-within .layer-actions, .layer-row.is-locked .layer-actions, .layer-row.is-hidden .layer-actions { display: inline-flex; }
+.layer-row.is-locked:not(:hover):not(:focus-within) .layer-actions .icon-btn:not(.is-on), .layer-row.is-hidden:not(:hover):not(:focus-within) .layer-actions .icon-btn:not(.is-on) { visibility: hidden; }
 .layer-drop-line { position: absolute; right: 4px; height: 2px; background: var(--ui-accent); pointer-events: none; z-index: 2; }
 
 .tokens { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
@@ -413,7 +419,7 @@ p.hint { margin-block: var(--space-md); }
 .css-value { flex: 1 1 auto; }
 .css-name:focus, .css-value:focus { background: var(--ui-bg); box-shadow: inset 0 0 0 1px var(--ui-accent); }
 .css-remove { width: var(--target); height: var(--target); opacity: 0; }
-.css-row:hover .css-remove { opacity: 1; }
+.css-row:hover .css-remove, .css-row:focus-within .css-remove, .css-remove:focus-visible { opacity: 1; }
 .css-new { width: 100%; height: var(--row); margin-top: var(--space-2xs); background: var(--ui-bg-2); border: 0; outline: none; padding: 0 var(--space-sm); font-size: var(--text-sm); border-radius: var(--radius); }
 .css-new:focus { box-shadow: inset 0 0 0 1px var(--ui-accent); }
 .rule-block { display: flex; flex-direction: column; padding: var(--space-2xs) 0 var(--space-xs); }
@@ -481,7 +487,7 @@ p.hint { margin-block: var(--space-md); }
 .thread-run .icon-btn { width: var(--target); height: var(--target); }
 .thread-actions { position: absolute; right: 4px; top: 4px; display: none; background: var(--ui-bg); border-radius: var(--radius); }
 .thread-actions .icon-btn { width: var(--target); height: var(--target); }
-.thread:hover .thread-actions { display: flex; }
+.thread:hover .thread-actions, .thread:focus-within .thread-actions { display: flex; }
 .reply { display: flex; gap: var(--space-xs); margin-top: var(--space-xs); align-items: flex-end; }
 .reply textarea { flex: 1 1 auto; min-width: 0; background: var(--ui-bg); border: 0; border-radius: var(--radius); padding: var(--space-xs) var(--space-sm); font-size: var(--text-sm); outline: none; resize: none; box-shadow: inset 0 0 0 1px var(--ui-border); }
 .reply textarea:focus { box-shadow: inset 0 0 0 1px var(--ui-accent); }
@@ -535,7 +541,8 @@ p.hint { margin-block: var(--space-md); }
 /* Dialogs, the shortcuts list and key caps: styles/dialogs.css */
 
 .banner { display: flex; align-items: center; gap: var(--space-sm); justify-content: center; height: 26px; padding-inline: var(--space-md); flex: none; background: color-mix(in oklab, var(--ui-danger) 12%, var(--ui-bg)); color: var(--ui-danger); border-bottom: 1px solid var(--ui-border); font-size: var(--text-md); font-weight: 500; }
-.toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 80; background: var(--ui-fg); color: var(--ui-bg); padding: var(--space-xs) var(--space-md); border-radius: var(--radius); font-size: var(--text-md); pointer-events: none; }
+.toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: var(--z-toast, 85); background: var(--ui-fg); color: var(--ui-bg); padding: var(--space-xs) var(--space-md); border-radius: var(--radius); font-size: var(--text-md); pointer-events: none; }
+html.has-calldock .toast { bottom: calc(var(--calldock-room, 96px) + var(--space-sm)); }
 .minimal-exit { position: absolute; left: 8px; top: 8px; z-index: 10; height: 24px; padding: 0 var(--space-sm); font-size: var(--text-sm); color: var(--ui-fg-2); border-radius: var(--radius); }
 .minimal-exit:hover { background: var(--hover); color: var(--ui-fg); }
 
@@ -624,7 +631,7 @@ p.hint { margin-block: var(--space-md); }
 .ov-measure.is-h { height: 1px; }
 .ov-measure.is-v { width: 1px; }
 .ov-measure-label { position: absolute; transform: translate(-50%, 0); background: var(--ui-danger); color: var(--ui-danger-fg); font-size: var(--text-sm); line-height: 15px; padding: 0 var(--space-xs); border-radius: 2px; white-space: nowrap; }
-.ov-measure-label.is-gap { background: #ec4899; }
+.ov-measure-label.is-gap { background: #be185d; color: #ffffff; }
 
 .ov-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .ov-stroke { stroke: var(--ui-accent); stroke-width: 1.5; fill: none; }
@@ -684,7 +691,7 @@ p.hint { margin-block: var(--space-md); }
 
 /* Omarchy theme dialog: videos and what a mobile theme reaches on the phone. */
 .omarchy-list { margin: var(--space-xs) 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--space-xs); font-size: var(--text-sm); }
-.omarchy-files dd.coverage-not-themable { color: var(--ui-fg-3, var(--ui-fg-2)); }
+.omarchy-files dd.coverage-not-themable { color: var(--fg-3); }
 .omarchy-files dd.coverage-unverified { font-style: italic; }
 .omarchy-display-row { display: contents; }
 .omarchy-status { display: inline-block; padding: 0 var(--space-xs); border-radius: 999px; font-size: var(--text-sm); border: 1px solid var(--ui-border); }

@@ -322,8 +322,13 @@ export function acceptProposal(doc: BogenDoc, id: string, origin?: unknown, reso
   const fpOriginal = new Map(originals.map((o) => [o, layerFingerprint(doc, o)]));
   const kept: string[] = [];
   const moved: string[] = [];
-  /** Where a layer of the copy goes: under the original of its parent, or under a layer that moves over itself. */
-  const target = (copyParent: string) => map[copyParent] ?? copyParent;
+  const movedSet = new Set<string>();
+  /** Where a layer of the copy goes: under a moved copy parent, under the live original of its parent, or itself. */
+  const target = (copyParent: string) => {
+    if (movedSet.has(copyParent)) return copyParent;
+    const orig = map[copyParent];
+    return orig && doc.nodes.has(orig) ? orig : copyParent;
+  };
   doc.transact(() => {
     for (const p of plan) {
       const o = p.original;
@@ -346,7 +351,9 @@ export function acceptProposal(doc: BogenDoc, id: string, origin?: unknown, reso
       if (o && choice === 'original') continue;
       // New in the proposal, or its original is gone and the proposal won: the copy's layer moves over with its id.
       const m = doc.nodes.get(p.c)!;
-      if (copyOf.has(p.parent) || map[p.parent]) m.set('parent', target(p.parent));
+      const nextParent = target(p.parent);
+      if (nextParent !== p.parent) m.set('parent', nextParent);
+      movedSet.add(p.c);
       moved.push(p.c);
     }
     // Original layers the proposal removed, unless the person changed them meanwhile and chose to keep them.
@@ -361,7 +368,7 @@ export function acceptProposal(doc: BogenDoc, id: string, origin?: unknown, reso
       if (added && conflict === 'proposal') deleteTree(doc, o);
     }
     // Threads and prototype links made on the copy now point at the layers that remain.
-    const remap = (target0: string) => map[target0] ?? target0;
+    const remap = (target0: string) => (movedSet.has(target0) ? target0 : (map[target0] && doc.nodes.has(map[target0]!) ? map[target0]! : target0));
     doc.comments.forEach((thread) => {
       const nodeId = thread.get('nodeId');
       if (typeof nodeId === 'string' && map[nodeId] && doc.nodes.has(map[nodeId]!)) thread.set('nodeId', map[nodeId]);
@@ -410,7 +417,8 @@ function transferContent(doc: BogenDoc, targetId: string, copy: BogenNode, mark:
   }
   // Text goes in as what changed, with the copy's ranges, so it merges with anyone typing in the original.
   const rich = target.get('type') === 'text' && target.get('instanceOf') === undefined;
-  if (rich && (copy.text ?? '') !== (current.text ?? '')) setLayerText(target, copy.text ?? '', copy.spans ?? []);
+  const textChanged = (copy.text ?? '') !== (current.text ?? '') || JSON.stringify(copy.spans ?? []) !== JSON.stringify(current.spans ?? []);
+  if (rich && textChanged) setLayerText(target, copy.text ?? '', copy.spans ?? []);
   for (const key of ['tag', 'src', 'svg', 'attrs', 'hidden', 'textStyle', 'mode', ...(root ? [] : ['name']), ...(rich ? [] : ['text', 'spans'])] as const) {
     const value = (copy as unknown as Record<string, unknown>)[key];
     if (JSON.stringify(value) === JSON.stringify((current as unknown as Record<string, unknown>)[key])) continue;

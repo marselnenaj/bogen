@@ -66,10 +66,10 @@ function Body() {
         <section className="settings-content" aria-labelledby="settings-page-title" data-testid="settings-content" key={section}>
           <header className="settings-page-head"><h2 id="settings-page-title" ref={heading} tabIndex={-1}>{t(current.label)}</h2><p>{t(current.hint)}</p></header>
           {section==='appearance'?<>
-            <Row name={t('Interface size')} hint={t('Panels, toolbar and dialogs. The canvas is not affected')}><SelectField value={String(st.uiScale)} onChange={v=>set({uiScale:Number(v)})} testId="setting-scale" options={SCALES.map(n=>({value:String(n/100),label:`${n}%`}))}/></Row>
-            <Row name={t('Theme')}><SelectField<Settings['appearance']> value={st.appearance} onChange={appearance=>set({appearance})} testId="setting-appearance" options={[{value:'system',label:t('Follow system')},{value:'light',label:t('Light')},{value:'dark',label:t('Dark')}]}/></Row>
+            <Row name={t('Interface size')} hint={t('Panels, toolbar and dialogs. The canvas is not affected')}><SelectField title={t('Interface size')} value={String(st.uiScale)} onChange={v=>set({uiScale:Number(v)})} testId="setting-scale" options={SCALES.map(n=>({value:String(n/100),label:`${n}%`}))}/></Row>
+            <Row name={t('Theme')}><SelectField<Settings['appearance']> title={t('Theme')} value={st.appearance} onChange={appearance=>set({appearance})} testId="setting-appearance" options={[{value:'system',label:t('Follow system')},{value:'light',label:t('Light')},{value:'dark',label:t('Dark')}]}/></Row>
             <Row name={t('Interface language')} hint={t('This device only. Automatic follows the system or browser language.')}><LanguageSelect/></Row>
-            <Row name={t('Reduce motion')}><SelectField<Settings['motion']> value={st.motion} onChange={motion=>set({motion})} testId="setting-motion" options={[{value:'system',label:t('Follow system')},{value:'reduced',label:t('Reduce motion')}]}/></Row>
+            <Row name={t('Reduce motion')}><SelectField<Settings['motion']> title={t('Reduce motion')} value={st.motion} onChange={motion=>set({motion})} testId="setting-motion" options={[{value:'system',label:t('Follow system')},{value:'reduced',label:t('Reduce motion')}]}/></Row>
           </>:null}
           {section==='canvas'?<>
             <Row name={t('Nudge')} hint={t('How far arrow keys move a layer, and with Shift')}><div className="settings-pair"><NumberField label={t('Arrow')} value={st.nudgeSmall} min={0.1} max={100} step={1} testId="setting-nudge" onChange={nudgeSmall=>set({nudgeSmall})}/><NumberField label={t('Shift')} value={st.nudgeBig} min={1} max={1000} step={1} testId="setting-nudge-big" onChange={nudgeBig=>set({nudgeBig})}/></div></Row>
@@ -102,10 +102,10 @@ function HostSettings({section}:{section:'agents'|'devices'|'about'}) {
   if(section==='devices')return <div className="settings-integrations"><div data-testid="setting-devices">{!status.peers?.length?<p className="settings-hint">{t('No other devices sync with this one')}</p>:null}<SyncSection/></div><PhoneSection/></div>;
   return <section data-testid="setting-version" className="settings-version"><h3>{t('This Bogen')}</h3><p className="settings-version-number">{status.version}</p><p className="settings-hint">{status.update?t('Version {version}. Version {next} is available: {how}',{version:status.version,next:status.update.version,how:status.update.how}):t('Version {version}, up to date as far as this computer knows',{version:status.version})}</p>{status.update?.notes?<a className="btn btn-quiet" href={status.update.notes} target="_blank" rel="noreferrer">{t('What is new')}</a>:null}<VoiceCredits/></section>;
 }
-/** Credit the call's voices ask for (tiny-voca's dataset is CC BY 4.0). Names and licences stay as written. */
+/** Credit the call's voices ask for (tiny-voca's dataset is CC BY 4.0, tiny-voca-de is Apache-2.0). Names and licences stay as written. */
 function VoiceCredits() {
   const t=useT();
-  return <p className="settings-hint" data-testid="setting-voice-credits" translate="no">{t('Voice')}: <a href="https://huggingface.co/n4ze3m/tiny-voca" target="_blank" rel="noreferrer">tiny-voca</a> by Muhammed Nazeem (Apache-2.0), trained on the <a href="https://huggingface.co/datasets/n4ze3m/tiny-voca" target="_blank" rel="noreferrer">tiny-voca dataset</a> (CC BY 4.0); Piper voice LJ Speech (public domain).</p>;
+  return <p className="settings-hint" data-testid="setting-voice-credits" translate="no">{t('Voice')}: <a href="https://github.com/marselnenaj/tiny-voca-de" target="_blank" rel="noreferrer">tiny-voca-de</a> v0.2.0 by marselnenaj (Apache-2.0); <a href="https://huggingface.co/n4ze3m/tiny-voca" target="_blank" rel="noreferrer">tiny-voca</a> by Muhammed Nazeem (Apache-2.0), trained on the <a href="https://huggingface.co/datasets/n4ze3m/tiny-voca" target="_blank" rel="noreferrer">tiny-voca dataset</a> (CC BY 4.0); Piper voices Thorsten (CC0-1.0) and LJ Speech (public domain).</p>;
 }
 function AgentSettings({runners}:{runners:Runner[]}) {
   const t=useT();const [chosen,setChosen]=useState('claude');useRunnerCatalogs(runners.some(r=>r.id===chosen&&r.available)?[chosen]:[]);
@@ -115,7 +115,7 @@ function AgentSettings({runners}:{runners:Runner[]}) {
   // One place says which agents are here: the choice itself. Those that are missing say so in the list.
   const hint=current?.available?(current.version?t('Installed: {version}',{version:current.version}):t('Installed')):current?.reason??t('{agent}: not found',{agent:runnerName(chosen)});
   return <div className="settings-integrations" data-testid="setting-agents">
-    <Row name={t('Agent')} hint={hint}><SelectField value={chosen} onChange={setChosen} testId="settings-runner" options={runners.map(r=>({value:r.id,label:r.available?runnerName(r.id):t('{agent}, not found',{agent:runnerName(r.id)}),disabled:!r.available}))}/></Row>
+    <Row name={t('Agent')} hint={hint}><SelectField title={t('Agent')} value={chosen} onChange={setChosen} testId="settings-runner" options={runners.map(r=>({value:r.id,label:r.available?runnerName(r.id):t('{agent}, not found',{agent:runnerName(r.id)}),disabled:!r.available}))}/></Row>
     {current?.available?<ModelSettings runner={chosen}/>:null}
     <AddToAgent/>
   </div>;
@@ -131,7 +131,7 @@ function ModelSettings({runner}:{runner:string}) {
       <div className="settings-model-row settings-model-cols" aria-hidden="true"><span/><span>{t('Model')}</span><span>{t('Effort')}</span></div>
       <div className="settings-model-row" role="group" aria-labelledby={`${id}-prompt`}><div className="settings-label"><div className="settings-name" id={`${id}-prompt`}>{t('Ask agent')}</div><p className="settings-hint">{t('Runs you start from the prompt')}</p></div><RunChoice runner={runner} scope="prompt" testId={`settings-${runner}-prompt`}/></div>
       <div className="settings-model-row" role="group" aria-labelledby={`${id}-comment`}><div className="settings-label"><div className="settings-name" id={`${id}-comment`}>{t('Comments')}</div><p className="settings-hint">{t('Runs a comment starts when it names the agent with @')}</p></div><RunChoice runner={runner} scope="comment" testId={`settings-${runner}-comment`}/></div>
-      <div className="settings-model-row" role="group" aria-labelledby={`${id}-limit`}><div className="settings-label"><div className="settings-name" id={`${id}-limit`}>{t('Runs at once')}</div><p className="settings-hint">{t('How many runs of this CLI a race starts at once. They share your plan and its limits; the rest wait their turn.')}</p></div><div className="run-choice"><SelectField<string> value={String(data.settings.limits?.[runner] ?? 2)} options={Array.from({length:MAX_PARALLEL_RUNS},(_,i)=>i+1).map(n=>({value:String(n),label:t.n(n,'{count} at once','{count} at once')}))} onChange={v=>void saveLimit(runner,Number(v))} testId={`settings-${runner}-limit`}/></div></div>
+      <div className="settings-model-row" role="group" aria-labelledby={`${id}-limit`}><div className="settings-label"><div className="settings-name" id={`${id}-limit`}>{t('Runs at once')}</div><p className="settings-hint">{t('How many runs of this CLI a race starts at once. They share your plan and its limits; the rest wait their turn.')}</p></div><div className="run-choice"><SelectField<string> title={t('Runs at once')} value={String(data.settings.limits?.[runner] ?? 2)} options={Array.from({length:MAX_PARALLEL_RUNS},(_,i)=>i+1).map(n=>({value:String(n),label:t.n(n,'{count} at once','{count} at once')}))} onChange={v=>void saveLimit(runner,Number(v))} testId={`settings-${runner}-limit`}/></div></div>
     </div>
   </section>;
 }

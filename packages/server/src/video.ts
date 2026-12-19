@@ -111,8 +111,6 @@ export interface FrameSink {
 
 export async function ffmpegSink(path: string, options: { format: 'mp4' | 'webm' | 'gif'; fps: number }): Promise<FrameSink> {
   const encoders = ffmpegEncoders(path);
-  const dir = await mkdtemp(join(tmpdir(), 'bogen-video-'));
-  const output = join(dir, `out.${options.format}`);
   let codec: string;
   let args: string[];
   if (options.format === 'gif') {
@@ -128,6 +126,8 @@ export async function ffmpegSink(path: string, options: { format: 'mp4' | 'webm'
     codec = 'vp9';
     args = ['-c:v', 'libvpx-vp9', '-b:v', '0', '-crf', '28', '-row-mt', '1', '-cpu-used', '4', '-deadline', 'good', '-pix_fmt', 'yuv420p'];
   } else throw new Error('This ffmpeg has no VP9 encoder.');
+  const dir = await mkdtemp(join(tmpdir(), 'bogen-video-'));
+  const output = join(dir, `out.${options.format}`);
   const child = spawn(path, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'image2pipe', '-framerate', String(options.fps), '-c:v', 'png', '-i', '-', ...args, output], { stdio: ['pipe', 'ignore', 'pipe'] });
   let stderr = '';
   let exit: number | null | undefined;
@@ -213,7 +213,10 @@ async function encodeFrame(png: string, index: number): Promise<void> {
   const frame = new VideoFrame(canvas, { timestamp: Math.round(index * microseconds), duration: Math.round(microseconds) });
   encoder.encode(frame, { keyFrame: index % (fps * 2) === 0 });
   frame.close();
-  while (encoder.encodeQueueSize > 4) await new Promise((resolve) => setTimeout(resolve, 5));
+  while (encoder.encodeQueueSize > 4 && !state.failure && encoder.state !== 'closed') {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  if (state.failure) throw new Error(state.failure);
 }
 
 async function closeEncoder(): Promise<void> {

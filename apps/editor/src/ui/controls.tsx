@@ -147,7 +147,7 @@ export function NumberField({ label, value, display, onChange, onRaw, min, max, 
         ref={inputRef}
         className="field-input"
         data-testid={testId}
-        aria-label={typeof label === 'string' ? undefined : title}
+        aria-label={typeof label === 'string' && label.length > 2 ? undefined : title}
         value={text ?? shown}
         placeholder={value === MIXED ? t('Mixed') : placeholder}
         disabled={disabled}
@@ -240,7 +240,7 @@ export function SelectField<T extends string>({ value, options, onChange, label,
       <select
         className="field-input"
         data-testid={testId}
-        aria-label={typeof label === 'string' ? undefined : title}
+        aria-label={typeof label === 'string' && label.length > 2 ? undefined : title}
         value={value === MIXED ? '__mixed' : (value ?? '')}
         disabled={disabled}
         onChange={(e) => onChange(e.target.value as T)}
@@ -264,13 +264,41 @@ export function IconButton({ icon, title, onClick, active, disabled, className, 
 }
 
 export function Segmented<T extends string>({ value, options, onChange, testId }: { value: T | typeof MIXED | undefined; options: { value: T; icon?: ReactNode; label?: string; title: string; disabled?: boolean }[]; onChange: (value: T) => void; testId?: string }) {
+  const groupRef = useRef<HTMLDivElement>(null);
+  const enabled = options.filter((o) => !o.disabled);
+  const hasActive = enabled.some((o) => o.value === value);
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return;
+    const buttons = [...(groupRef.current?.querySelectorAll<HTMLButtonElement>('button[role="radio"]:not(:disabled)') ?? [])];
+    if (!buttons.length) return;
+    const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const rtl = document.dir === 'rtl';
+    let next = at < 0 ? 0 : at;
+    if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = buttons.length - 1;
+    else {
+      const forward = e.key === 'ArrowDown' || (e.key === 'ArrowRight' && !rtl) || (e.key === 'ArrowLeft' && rtl);
+      next = forward ? (next + 1) % buttons.length : (next - 1 + buttons.length) % buttons.length;
+    }
+    const targetBtn = buttons[next];
+    const opt = enabled[next];
+    if (!targetBtn || !opt) return;
+    e.preventDefault();
+    e.stopPropagation();
+    targetBtn.focus();
+    onChange(opt.value);
+  };
   return (
-    <div className="segmented" role="radiogroup" data-testid={testId}>
-      {options.map((o) => (
-        <button key={o.value} type="button" role="radio" aria-checked={value === o.value} className={`segment${value === o.value ? ' is-active' : ''}`} title={o.title} aria-label={o.title} disabled={o.disabled} onClick={() => onChange(o.value)} data-testid={testId ? `${testId}-${o.value}` : undefined}>
-          {o.icon ?? o.label}
-        </button>
-      ))}
+    <div ref={groupRef} className="segmented" role="radiogroup" data-testid={testId} onKeyDown={onKeyDown}>
+      {options.map((o) => {
+        const active = value === o.value;
+        const focusable = active || (!hasActive && enabled[0]?.value === o.value);
+        return (
+          <button key={o.value} type="button" role="radio" aria-checked={active} tabIndex={o.disabled ? -1 : focusable ? 0 : -1} className={`segment${active ? ' is-active' : ''}`} title={o.title} aria-label={o.title} disabled={o.disabled} onClick={() => onChange(o.value)} data-testid={testId ? `${testId}-${o.value}` : undefined}>
+            {o.icon ?? o.label}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -302,7 +330,7 @@ function uiZoom(): number {
   return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale')) || 1;
 }
 
-const FOCUSABLE = '[role="menuitem"]:not(:disabled), button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+const FOCUSABLE = '[role="menuitem"]:not(:disabled), [role="menuitemcheckbox"]:not(:disabled), [role="menuitemradio"]:not(:disabled), button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
 /** The controls of a popover that the keyboard reaches, in order. */
 function focusables(root: HTMLElement): HTMLElement[] {
@@ -393,7 +421,10 @@ export function Popover({ anchor, onClose, children, width = 240, side = 'left',
     const target = e.target as HTMLElement;
     const menu = target.closest('[role="menu"]');
     if (menu && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
-      const items = focusables(menu as HTMLElement).filter((i) => i.getAttribute('role') === 'menuitem');
+      const items = focusables(menu as HTMLElement).filter((i) => {
+        const role = i.getAttribute('role');
+        return role === 'menuitem' || role === 'menuitemcheckbox' || role === 'menuitemradio';
+      });
       if (!items.length) return;
       const at = items.indexOf(target);
       const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : e.key === 'ArrowDown' ? (at + 1) % items.length : (at - 1 + items.length) % items.length;

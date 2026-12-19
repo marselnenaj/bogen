@@ -34,16 +34,27 @@ export interface StoredFile {
 let opening: Promise<IDBDatabase> | null = null;
 
 function db(): Promise<IDBDatabase> {
-  opening ??= new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 1);
-    req.onupgradeneeded = () => {
-      const d = req.result;
-      d.createObjectStore('updates', { autoIncrement: true }).createIndex('file', 'file');
-      d.createObjectStore('files', { keyPath: 'id' });
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
+  if (!opening) {
+    const p = new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const d = req.result;
+        d.createObjectStore('updates', { autoIncrement: true }).createIndex('file', 'file');
+        d.createObjectStore('files', { keyPath: 'id' });
+      };
+      req.onsuccess = () => {
+        const d = req.result;
+        d.onclose = () => { if (opening === p) opening = null; };
+        d.onversionchange = () => { d.close(); if (opening === p) opening = null; };
+        resolve(d);
+      };
+      req.onerror = () => {
+        if (opening === p) opening = null;
+        reject(req.error);
+      };
+    });
+    opening = p;
+  }
   return opening;
 }
 
@@ -240,9 +251,11 @@ export class OfflineDoc {
     }
     if (this.closed) return updates.length > 0;
     this.y.on('update', this.onUpdate);
-    // What the server sent before this was ready is part of the document too.
-    this.pending.push(Y.encodeStateAsUpdate(this.y));
-    this.schedule();
+    // Only persist an initial snapshot when no stored updates exist yet, or when remote edits arrived before load finished.
+    if (!updates.length || this.y.store.clients.size > 0 && !updates.length) {
+      this.pending.push(Y.encodeStateAsUpdate(this.y));
+      this.schedule();
+    }
     const record = (await storedFiles()).find((f) => f.id === this.fileId);
     // Counted while this was loading, before there was a record to count in.
     this.queued += record?.queued ?? 0;
@@ -299,22 +312,40 @@ export class OfflineDoc {
     this.timer = window.setTimeout(() => void this.flush(), 400);
   }
 
-  async flush(): Promise<void> {
+  private flushing: Promise<void> = Promise.resolve();
+
+  async flush(preEncodedSnapshot?: Uint8Array): Promise<void> {
     window.clearTimeout(this.timer);
     this.timer = 0;
-    if (!this.pending.length) return;
-    const update = Y.mergeUpdates(this.pending);
+    if (!this.pending.length) return this.flushing;
+    const batch = this.pending;
     this.pending = [];
-    const d = await db();
-    const tx = d.transaction('updates', 'readwrite');
-    const store = tx.objectStore('updates');
-    if (++this.stored > COMPACT_AFTER) {
-      for (const key of await result(store.index('file').getAllKeys(this.fileId))) store.delete(key);
-      store.add({ file: this.fileId, update: Y.encodeStateAsUpdate(this.y) });
-      this.stored = 1;
-    } else store.add({ file: this.fileId, update });
-    await done(tx);
-    this.noteAssets();
+    const update = Y.mergeUpdates(batch);
+    const shouldCompact = this.stored + 1 > COMPACT_AFTER;
+    const compactBytes = shouldCompact ? (preEncodedSnapshot ?? Y.encodeStateAsUpdate(this.y)) : null;
+    const run = this.flushing.catch(() => {}).then(async () => {
+      try {
+        const d = await db();
+        const tx = d.transaction('updates', 'readwrite');
+        const store = tx.objectStore('updates');
+        if (compactBytes) {
+          for (const key of await result(store.index('file').getAllKeys(this.fileId))) store.delete(key);
+          store.add({ file: this.fileId, update: compactBytes });
+          this.stored = 1;
+        } else {
+          this.stored++;
+          store.add({ file: this.fileId, update });
+        }
+        await done(tx);
+        if (!this.closed) this.noteAssets();
+      } catch (e) {
+        // Restore unsaved updates so a transient IDB failure does not silently drop edits.
+        this.pending = [...batch, ...this.pending];
+        throw e;
+      }
+    });
+    this.flushing = run.catch(() => {});
+    return run;
   }
 
   /** Which assets this file uses, looked at a while after it last changed. */
@@ -325,6 +356,7 @@ export class OfflineDoc {
 
   async saveAssets(): Promise<void> {
     window.clearTimeout(this.assetTimer);
+    if (this.closed) return;
     const assets = assetNames(Y.encodeStateAsUpdate(this.y));
     const record = (await storedFiles()).find((f) => f.id === this.fileId);
     if (!record || assets.join() === record.assets.join()) return;
@@ -340,7 +372,9 @@ export class OfflineDoc {
     this.closed = true;
     this.y.off('update', this.onUpdate);
     window.clearTimeout(this.assetTimer);
-    void this.flush().catch(() => {});
+    // Capture full Y.Doc snapshot synchronously BEFORE caller runs this.y.destroy().
+    const snap = this.pending.length ? Y.encodeStateAsUpdate(this.y) : undefined;
+    void this.flush(snap).catch(() => {});
   }
 }
 

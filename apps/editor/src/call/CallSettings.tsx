@@ -16,7 +16,12 @@ import { closeCallSettings, useCallSettingsOpen } from './CallStrip.tsx';
  * what the call remembers. Opened from More in the call; one dialog, drawn by the dock.
  */
 
-function megabytes(bytes: number): string { return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1_000_000)} MB`; }
+function megabytes(bytes: number): string {
+  const gb = bytes >= 1e9;
+  const n = gb ? bytes / 1e9 : bytes / 1_000_000;
+  const formatted = new Intl.NumberFormat(undefined, { maximumFractionDigits: gb ? 1 : 0 }).format(n);
+  return `${formatted} ${gb ? 'GB' : 'MB'}`;
+}
 
 /** A select in the editor's own look: the native list, without the native box, with the editor's chevron. */
 function Select({ label, value, onChange, disabled, testId, title, children }: { label: string; value: string; onChange: (v: string) => void; disabled?: boolean; testId: string; title?: string; children: React.ReactNode }) {
@@ -98,7 +103,7 @@ function SettingsBody() {
           <h3 id="call-set-voice">{t('Voice')}</h3>
           {languages.length > 1 ? (
             <Select label={t('Call language')} value={s.language} onChange={(v) => setCallLanguage(v as typeof s.language)} testId="call-language">
-              {languages.map((l) => <option key={l} value={l}>{l === 'de' ? 'Deutsch' : 'English'}</option>)}
+              {languages.map((l) => <option key={l} value={l}>{l === 'de' ? 'Deutsch' : l === 'en' ? 'English' : String(l).toUpperCase()}</option>)}
             </Select>
           ) : null}
           <Select label={t('Voice')} value={currentVoice?.id ?? ''} disabled={s.installing} onChange={(v) => void setVoice(s.language, v)} testId="call-voice" title={currentVoice?.attribution ?? currentVoice?.licence}>
@@ -167,7 +172,7 @@ export function CallSettingsHost() {
     if (!open) return;
     back.current = document.activeElement;
     ref.current?.querySelector<HTMLElement>('button, select, input')?.focus();
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); closeCallSettings(); } };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeCallSettings(); } };
     window.addEventListener('keydown', key, true);
     return () => {
       window.removeEventListener('keydown', key, true);

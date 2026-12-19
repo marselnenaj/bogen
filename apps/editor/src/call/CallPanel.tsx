@@ -4,7 +4,12 @@ import { useT } from '../i18n/react.ts';
 import { continueAfterInstall, holdToTalk, installForCall, useCall } from './call-session.ts';
 import { CallHead, CallMore, EndButton, isLive, liveWords, lookOf, MuteButton, retryCall, runnerName, setTranscript, useTranscriptOpen } from './CallStrip.tsx';
 
-function megabytes(bytes: number): string { return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1_000_000)} MB`; }
+function megabytes(bytes: number): string {
+  const gb = bytes >= 1e9;
+  const n = gb ? bytes / 1e9 : bytes / 1_000_000;
+  const formatted = new Intl.NumberFormat(undefined, { maximumFractionDigits: gb ? 1 : 0 }).format(n);
+  return `${formatted} ${gb ? 'GB' : 'MB'}`;
+}
 
 /**
  * The call in its own file: a card under the chat's header, so the header and the button that started the call stay
@@ -19,7 +24,12 @@ export function CallPanel() {
   const transcript = useTranscriptOpen();
   const [withModel, setWithModel] = useState(false);
   const [needs, setNeeds] = useState(false);
+  const [holding, setHolding] = useState(false);
   const logRef = useRef<HTMLOListElement>(null);
+  const releaseHold = () => {
+    setHolding(false);
+    holdToTalk(false);
+  };
   const look = lookOf(s);
   const live = isLive(look);
   const agent = runnerName();
@@ -80,14 +90,29 @@ export function CallPanel() {
             </ol>
           </div>
         ) : (
-          <div className="call-said" data-testid="call-said">
+          <div className="call-said" aria-live="polite" data-testid="call-said">
             {shown && look !== 'connecting' ? <p className={`call-line${hearing ? ' is-yours' : ''}${look === 'muted' || look === 'reconnecting' ? ' is-past' : ''}`} dir="auto">{shown.text}</p>
               : <p className="call-line is-hint">{t('Say what should change, for example: “Make the headline bigger.”')}</p>}
           </div>
         )}
         {live && s.mode === 'hold' ? (
           <div className="call-hold">
-            <button type="button" className="call-btn is-wide" onPointerDown={() => holdToTalk(true)} onPointerUp={() => holdToTalk(false)} onPointerLeave={() => holdToTalk(false)} onKeyDown={(e) => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); holdToTalk(true); } }} onKeyUp={(e) => { if (e.key === ' ' || e.key === 'Enter') holdToTalk(false); }} data-testid="call-hold">{t('Hold to talk')}</button>
+            <button
+              type="button"
+              className="call-btn is-wide"
+              aria-pressed={holding}
+              onPointerDown={(e) => {
+                try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* synthetic event */ }
+                setHolding(true);
+                holdToTalk(true);
+              }}
+              onPointerUp={releaseHold}
+              onPointerCancel={releaseHold}
+              onBlur={releaseHold}
+              onKeyDown={(e) => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); setHolding(true); holdToTalk(true); } }}
+              onKeyUp={(e) => { if (e.key === ' ' || e.key === 'Enter') releaseHold(); }}
+              data-testid="call-hold"
+            >{t('Hold to talk')}</button>
           </div>
         ) : null}
       </div>

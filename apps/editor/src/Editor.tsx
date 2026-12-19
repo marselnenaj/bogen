@@ -116,6 +116,8 @@ function pageKey(fileId: string): string {
 }
 
 function Resizer({ side }: { side: 'left' | 'right' }) {
+  const t = useT();
+  const width = useEditor((s) => (side === 'left' ? s.leftWidth : s.rightWidth));
   const onDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     const el = e.currentTarget;
@@ -139,7 +141,32 @@ function Resizer({ side }: { side: 'left' | 'right' }) {
     el.addEventListener('pointerup', up);
     el.addEventListener('pointercancel', up);
   };
-  return <div className={`resizer resizer-${side}`} onPointerDown={onDown} data-testid={`resizer-${side}`} />;
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    e.stopPropagation();
+    const step = e.shiftKey ? 32 : 12;
+    const dir = (e.key === 'ArrowRight' ? 1 : -1) * (document.dir === 'rtl' ? -1 : 1);
+    const delta = side === 'left' ? dir * step : -dir * step;
+    const w = Math.round(Math.max(200, Math.min(480, width + delta)));
+    editor().set(side === 'left' ? { leftWidth: w } : { rightWidth: w });
+    camera.measureViewport();
+  };
+  return (
+    <div
+      className={`resizer resizer-${side}`}
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={side === 'left' ? t('Left panel') : t('Inspector')}
+      aria-valuenow={width}
+      aria-valuemin={200}
+      aria-valuemax={480}
+      tabIndex={0}
+      onPointerDown={onDown}
+      onKeyDown={onKeyDown}
+      data-testid={`resizer-${side}`}
+    />
+  );
 }
 
 function ConnectionBanner() {
@@ -213,7 +240,11 @@ function ChangesStrip({ minimal }: { minimal: boolean }) {
 
 function Toast() {
   const toast = useEditor((s) => s.toast);
-  return toast ? <div className="toast" role="status" data-testid="toast">{toast}</div> : null;
+  return (
+    <div role="status" aria-live="polite" aria-atomic="true">
+      {toast ? <div className="toast" data-testid="toast">{toast}</div> : null}
+    </div>
+  );
 }
 
 /**
@@ -257,6 +288,7 @@ export function Editor({ fileId, layout = 'full', children }: { fileId: string; 
     camera.value = { x: 0, y: 0, z: 1 };
 
     api.files().then((files) => {
+      if (editor().fileId !== fileId) return;
       const f = files.find((x) => x.id === fileId);
       if (f) {
         s.offline?.setName(f.name);

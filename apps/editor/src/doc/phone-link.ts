@@ -130,6 +130,8 @@ export class PhoneLink {
 
   private publish(patch: Partial<PhoneSyncState> = {}): void {
     if (this.closed) return;
+    const current = usePhoneSync.getState().fileId;
+    if (current && current !== this.fileId) return;
     usePhoneSync.getState().set({ fileId: this.fileId, live: this.provider.wsconnected && this.provider.synced, queued: this.offline.queued, syncedAt: this.offline.syncedAt, ...patch });
   }
 
@@ -158,9 +160,11 @@ export class PhoneLink {
       try {
         if (this.offline.queued > 0) {
           this.publish({ sending: true });
+          const queuedBefore = this.offline.queued;
           await this.offline.flush();
           const out = await catchUp(this.fileId, this.y);
-          this.offline.noteDelivered();
+          // Only zero queued count if no new local edits happened during the HTTP catch-up round-trip.
+          if (this.offline.queued === queuedBefore) this.offline.noteDelivered();
           if (out.conflicts.length) this.addNotes(out.conflicts);
         }
         if (!this.closed) this.provider.connect();
@@ -200,7 +204,9 @@ export class PhoneLink {
     this.closed = true;
     window.clearTimeout(this.retryTimer);
     for (const off of this.offs) off();
-    usePhoneSync.getState().set({ fileId: null, live: false, sending: false, conflicts: [] });
+    if (usePhoneSync.getState().fileId === this.fileId) {
+      usePhoneSync.getState().set({ fileId: null, live: false, sending: false, conflicts: [] });
+    }
   }
 }
 

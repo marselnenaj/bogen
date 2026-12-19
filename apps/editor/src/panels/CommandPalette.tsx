@@ -131,7 +131,14 @@ function PaletteBody() {
   useEffect(() => {
     inputRef.current?.focus();
     api.files().then(setFiles).catch(() => {});
-    return () => { if (returnFocus.current instanceof HTMLElement && returnFocus.current.isConnected) returnFocus.current.focus({ preventScroll: true }); };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); ui().set({ paletteOpen: false }); }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      if (returnFocus.current instanceof HTMLElement && returnFocus.current.isConnected) returnFocus.current.focus({ preventScroll: true });
+    };
   }, []);
   const items = useMemo(() => search(query, files), [query, files, t]);
   const mixed = items.some((it) => it.kind !== 'command');
@@ -148,7 +155,7 @@ function PaletteBody() {
   };
   return (
     <div className="dialog-scrim" onPointerDown={(e) => { if (e.target === e.currentTarget) close(); }} data-ui>
-      <div className="dialog palette" role="dialog" aria-label={t('Command palette')} data-testid="palette">
+      <div className="dialog palette" role="dialog" aria-modal="true" aria-label={t('Command palette')} data-testid="palette">
         <div className="palette-search">
         <Search size={16} className="palette-search-icon" aria-hidden="true" />
         <input

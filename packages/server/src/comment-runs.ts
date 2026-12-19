@@ -273,8 +273,8 @@ export class CommentRuns {
     // Taken before the first await, so that nothing else starts on this file meanwhile.
     this.active.set(fileId, placeholder);
     const room = await this.deps.rooms.get(fileId).catch(() => null);
-    if (!room || !room.doc.comments.has(next.threadId)) {
-      this.active.delete(fileId);
+    if (this.closed || !room || !room.doc.comments.has(next.threadId) || this.active.get(fileId) !== placeholder) {
+      if (this.active.get(fileId) === placeholder) this.active.delete(fileId);
       return;
     }
     const entry = this.deps.storage.get(fileId);
@@ -291,6 +291,10 @@ export class CommentRuns {
       const images = files?.images ?? (pictures.length ? await runImages(this.deps.storage, pictures).catch(() => []) : []);
       const inFlight = this.inFlight(fileId, next.threadId, next.messageId);
       const prompt = threadPrompt(room.doc, next.threadId, next.messageId, earlier, inFlight);
+      if (this.closed || this.active.get(fileId) !== placeholder) {
+        if (this.active.get(fileId) === placeholder) this.active.delete(fileId);
+        return;
+      }
       const runId = await this.deps.runs.start({
         fileId, fileName: entry?.name ?? fileId, pageId: thread.pageId, nodeIds: thread.nodeId ? [thread.nodeId] : [],
         prompt: files?.text ? `${prompt}\n\n${files.text}` : prompt, ...(images.length ? { images } : {}),
@@ -402,6 +406,7 @@ export class CommentRuns {
   }
 
   forget(fileId: string): void {
+    this.active.delete(fileId);
     this.queue = this.queue.filter((p) => p.fileId !== fileId);
     this.recent.delete(fileId);
     for (const key of this.targets.keys()) if (key.startsWith(`${fileId}\n`)) this.targets.delete(key);

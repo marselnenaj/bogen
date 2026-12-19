@@ -38,12 +38,27 @@ export class EventHub {
   /** The sockets of windows on this machine, directly: not a phone, a paired device or anything behind a proxy. */
   private local = new Set<WebSocket>();
   private taps = new Set<(event: BogenEvent) => void>();
+  private alive = new WeakSet<WebSocket>();
+  private pingTimer: ReturnType<typeof setInterval> | null = null;
 
   add(ws: WebSocket, onThisMachine = false): void {
     this.clients.add(ws);
     if (onThisMachine) this.local.add(ws);
+    this.alive.add(ws);
+    ws.on('pong', () => this.alive.add(ws));
     ws.on('close', () => { this.clients.delete(ws); this.local.delete(ws); });
     ws.on('error', () => ws.terminate());
+    if (!this.pingTimer) {
+      this.pingTimer = setInterval(() => {
+        for (const c of this.clients) {
+          if (c.readyState !== WebSocket.OPEN) continue;
+          if (!this.alive.has(c)) { c.terminate(); continue; }
+          this.alive.delete(c);
+          try { c.ping(); } catch { c.terminate(); }
+        }
+      }, 30_000);
+      this.pingTimer.unref();
+    }
   }
 
   /** Sends to the windows on this machine only, and says to how many. */
@@ -51,9 +66,8 @@ export class EventHub {
     const body = JSON.stringify(event);
     let sent = 0;
     for (const ws of this.local) {
-      if (ws.readyState !== WebSocket.OPEN) continue;
-      ws.send(body);
-      sent++;
+      if (ws.readyState !== WebSocket.OPEN || ws.bufferedAmount > 2 * 1024 * 1024) continue;
+      try { ws.send(body); sent++; } catch { ws.terminate(); }
     }
     return sent;
   }
@@ -65,13 +79,19 @@ export class EventHub {
   }
 
   broadcast(event: BogenEvent): void {
-    for (const fn of this.taps) fn(event);
+    for (const fn of this.taps) {
+      try { fn(event); } catch { /* isolate tap failures from other listeners and clients */ }
+    }
     if (!this.clients.size) return;
     const body = JSON.stringify(event);
-    for (const ws of this.clients) if (ws.readyState === WebSocket.OPEN) ws.send(body);
+    for (const ws of this.clients) {
+      if (ws.readyState !== WebSocket.OPEN || ws.bufferedAmount > 2 * 1024 * 1024) continue;
+      try { ws.send(body); } catch { ws.terminate(); }
+    }
   }
 
   close(): void {
+    if (this.pingTimer) { clearInterval(this.pingTimer); this.pingTimer = null; }
     for (const ws of this.clients) ws.close(1001);
     this.clients.clear();
     this.local.clear();

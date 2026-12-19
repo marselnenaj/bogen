@@ -61,7 +61,7 @@ button.run-head:hover { background: var(--hover); }
 .proposal-tray { position: absolute; z-index: 5; top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: var(--space-sm); height: 32px; padding: 0 var(--space-sm) 0 var(--space-md); background: var(--ui-bg); border: 1px solid var(--ui-border); border-radius: var(--radius); font-size: var(--text-sm); white-space: nowrap; }
 .proposal-label { overflow: hidden; text-overflow: ellipsis; color: var(--ui-fg-2); margin-right: var(--space-xs); }
 .proposal-bar .btn { height: var(--target); min-width: var(--target); padding: 0 var(--space-sm); font-size: var(--text-sm); display: inline-flex; align-items: center; gap: var(--space-xs); flex: none; }
-.proposal-meta { color: var(--ui-fg-3, var(--ui-fg-2)); font-weight: 400; }
+.proposal-meta { color: var(--fg-3); font-weight: 400; }
 /* Conflicts sit on the copy, under its bar: the decision is made where the work is. */
 .proposal-conflicts { position: absolute; z-index: 6; display: flex; flex-direction: column; gap: var(--space-sm); padding: var(--space-md) var(--space-md); background: var(--ui-bg); border: 1px solid var(--ui-danger); border-radius: 4px; font-size: var(--text-sm); line-height: 1.4; }
 .proposal-conflicts p { margin: 0; }

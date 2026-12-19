@@ -56,8 +56,10 @@ async function navigate(request: Request): Promise<Response> {
   // A navigation request cannot be fetched again with an abort signal, so the timeout races it instead.
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), NAVIGATE_TIMEOUT_MS); });
+  const fetched = fetch(request);
+  fetched.catch(() => {});
   try {
-    return await Promise.race([fetch(request), late]);
+    return await Promise.race([fetched, late]);
   } catch {
     const shell = await caches.match('/index.html', { cacheName: SHELL });
     return shell ?? new Response('Bogen is offline, and this phone has no copy of the app yet.', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });

@@ -60,14 +60,29 @@ export class WindowCoordinator {
   private holding: Holding = { state: 'none' };
   private primed = false;
   private pending: { nonce: string; cancel: () => void } | null = null;
+  private timers = new Set<() => void>();
+  private disposed = false;
   private listeners = new Set<(h: Holding) => void>();
   private off: () => void;
+
+  private schedule(fn: () => void, ms: number): () => void {
+    let cancel: () => void = () => {};
+    cancel = this.host.later(() => {
+      this.timers.delete(cancel);
+      if (!this.disposed) fn();
+    }, ms);
+    this.timers.add(cancel);
+    return () => {
+      this.timers.delete(cancel);
+      cancel();
+    };
+  }
 
   constructor(private readonly port: WindowPort, private readonly host: WindowHost, me?: string) {
     this.me = me ?? Math.random().toString(36).slice(2, 12);
     this.off = port.listen((m) => this.onMessage(m));
     port.post({ k: 'hello', from: this.me });
-    host.later(() => {
+    this.schedule(() => {
       this.primed = true;
       this.decide();
     }, HELLO_MS);
@@ -119,12 +134,15 @@ export class WindowCoordinator {
   dismiss(): void {
     if (this.host.closable()) this.host.close();
     // Still here: closing was not allowed.
-    this.host.later(() => this.host.goHome(), 120);
+    this.schedule(() => this.host.goHome(), 120);
   }
 
   /** Before the page goes. */
   dispose(): void {
+    this.disposed = true;
     this.cancelPending();
+    for (const cancel of this.timers) cancel();
+    this.timers.clear();
     this.port.post({ k: 'bye', from: this.me });
     this.off();
   }

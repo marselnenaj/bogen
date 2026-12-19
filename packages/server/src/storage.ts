@@ -476,8 +476,9 @@ export class Storage {
    * Writes what is pending and waits for writes in flight. Writes per file are serialized. With `compact`, a file with
    * a log is saved whole, as when it is unloaded or the server stops.
    */
-  async flushDoc(id: string, { compact = false } = {}): Promise<void> {
+  async flushDoc(id: string, { compact = false, throwOnError = false } = {}): Promise<void> {
     const saves = this.pending.get(id);
+    let queued: Promise<void> | undefined;
     if (saves) {
       if (saves.timer) clearTimeout(saves.timer);
       saves.timer = null;
@@ -492,12 +493,15 @@ export class Storage {
         saves.whole = false;
         if (saves.compactTimer) clearTimeout(saves.compactTimer);
         saves.compactTimer = null;
-        void this.queue(id, () => this.writeWhole(id, bytes)).catch(() => this.unsaved(saves, updates, epoch, ofWhole));
+        queued = this.queue(id, () => this.writeWhole(id, bytes)).catch((e) => {
+          this.unsaved(saves, updates, epoch, ofWhole);
+          if (throwOnError) throw e;
+        });
       } else if (saves.pending.length) {
         const { pending: updates, epoch } = saves;
         const records = encodeRecords(updates);
         saves.pending = [];
-        void this.queue(id, async () => {
+        queued = this.queue(id, async () => {
           const log = this.logPath(id);
           const before = await stat(log).then((s) => s.size, () => 0);
           try {
@@ -508,10 +512,14 @@ export class Storage {
             throw e;
           }
           saves.logBytes += records.byteLength;
-        }).catch(() => this.unsaved(saves, updates, epoch, false));
+        }).catch((e) => {
+          this.unsaved(saves, updates, epoch, false);
+          if (throwOnError) throw e;
+        });
       }
     }
-    await this.writes.get(id);
+    if (queued) await queued;
+    else await this.writes.get(id);
   }
 
   /**
@@ -677,12 +685,18 @@ export class Storage {
     }
   }
 
-  /** Changes some settings. The file is readable by this user only, as it can hold secrets. */
+  private configQueue: Promise<void> = Promise.resolve();
+
+  /** Changes some settings. Serialized so concurrent callers never clobber each other; readable by this user only. */
   async updateConfig(patch: Partial<BogenConfig>): Promise<void> {
-    const next = { ...(await this.readConfig()), ...patch } as Record<string, unknown>;
-    for (const [key, value] of Object.entries(next)) if (value === undefined) delete next[key];
-    await atomicWrite(join(this.home, 'config.json'), JSON.stringify(next, null, 2), 0o600);
-    await chmod(join(this.home, 'config.json'), 0o600);
+    const job = this.configQueue.catch(() => {}).then(async () => {
+      const next = { ...(await this.readConfig()), ...patch } as Record<string, unknown>;
+      for (const [key, value] of Object.entries(next)) if (value === undefined) delete next[key];
+      await atomicWrite(join(this.home, 'config.json'), JSON.stringify(next, null, 2), 0o600);
+      await chmod(join(this.home, 'config.json'), 0o600);
+    });
+    this.configQueue = job.catch(() => {});
+    return job;
   }
 
   async writeThumb(id: string, bytes: Uint8Array): Promise<void> {

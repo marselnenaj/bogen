@@ -12,11 +12,20 @@ export function ShortcutsDialog() {
   const open = useEditor((s) => s.shortcutsOpen);
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
+  const returnFocus = useRef<Element | null>(null);
   useEffect(() => {
-    if (open) {
-      setQuery('');
-      inputRef.current?.focus();
-    }
+    if (!open) return;
+    returnFocus.current = document.activeElement;
+    setQuery('');
+    inputRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); editor().set({ shortcutsOpen: false }); }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      if (returnFocus.current instanceof HTMLElement && returnFocus.current.isConnected) returnFocus.current.focus({ preventScroll: true });
+    };
   }, [open]);
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -32,7 +41,7 @@ export function ShortcutsDialog() {
   if (!open) return null;
   const close = () => editor().set({ shortcutsOpen: false });
   return (
-    <div className="dialog-scrim" onPointerDown={(e) => { if (e.target === e.currentTarget) close(); }}>
+    <div className="dialog-scrim" data-ui onPointerDown={(e) => { if (e.target === e.currentTarget) close(); }}>
       <div className="dialog shortcuts-dialog" role="dialog" aria-modal="true" aria-label={t('Keyboard shortcuts')} data-testid="shortcuts-dialog">
         <header className="dialog-head">
           <Search size={16} aria-hidden="true" />

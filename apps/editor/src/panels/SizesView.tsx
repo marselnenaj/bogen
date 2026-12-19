@@ -76,16 +76,22 @@ function Sizes({ id }: { id: string }) {
     }
   }, [doc, id, settled, stress]);
   const names = useMemo(() => new Map([[id, node?.name ?? id], ...doc.descendants(id).map((n) => [n.id, n.name] as [string, string])]), [doc, id, settled]);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const returnFocus = useRef<Element | null>(document.activeElement);
   const close = () => ui().set({ sizesOf: null });
   useEffect(() => {
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+    rootRef.current?.focus({ preventScroll: true });
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
     window.addEventListener('keydown', key, true);
-    return () => window.removeEventListener('keydown', key, true);
+    return () => {
+      window.removeEventListener('keydown', key, true);
+      if (returnFocus.current instanceof HTMLElement && returnFocus.current.isConnected) returnFocus.current.focus({ preventScroll: true });
+    };
   }, []);
   if (!node) return null;
   const scale = (w: number) => Math.min(1, 360 / w);
   return (
-    <div className="sizes" role="dialog" aria-label={t('{name} at several widths', { name: node.name })} data-ui data-testid="sizes-view">
+    <div ref={rootRef} tabIndex={-1} className="sizes" role="dialog" aria-modal="true" aria-label={t('{name} at several widths', { name: node.name })} data-ui data-testid="sizes-view">
       <header className="sizes-head">
         <strong dir="auto">{node.name}</strong>
         <span className="hint">{t('The same artboard as exported, at {widths} px. Edits show here a moment later.', { widths: widths.join(', ') })}</span>
@@ -98,7 +104,7 @@ function Sizes({ id }: { id: string }) {
             <option value="full">{t('Twice as many')}</option>
           </select>
         </div>
-        <button type="button" className="icon-btn" title={t('Close ({shortcut})', { shortcut: 'Esc' })} onClick={close} data-testid="sizes-close"><X size={14} /></button>
+        <button type="button" className="icon-btn" title={t('Close ({shortcut})', { shortcut: 'Esc' })} aria-label={t('Close ({shortcut})', { shortcut: 'Esc' })} onClick={close} data-testid="sizes-close"><X size={14} /></button>
       </header>
       <div className="sizes-row">
         {widths.map((w) => {

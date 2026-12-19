@@ -83,11 +83,20 @@ export function FigmaDialog({ onClose, onOpened }: { onClose: () => void; onOpen
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<FigmaReport | null>(null);
   const first = useRef<HTMLInputElement>(null);
+  const returnFocus = useRef<Element | null>(document.activeElement);
 
   useEffect(() => {
     first.current?.focus();
     void fetch('/api/config/figma').then((r) => (r.ok ? r.json() : null)).then((b: { saved?: boolean; env?: boolean } | null) => setSaved(Boolean(b?.saved || b?.env))).catch(() => {});
-  }, []);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      if (returnFocus.current instanceof HTMLElement && returnFocus.current.isConnected) returnFocus.current.focus({ preventScroll: true });
+    };
+  }, [onClose]);
 
   const run = async () => {
     setBusy(true);
@@ -108,8 +117,8 @@ export function FigmaDialog({ onClose, onOpened }: { onClose: () => void; onOpen
   };
 
   return (
-    <div className="dialog-scrim" onPointerDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="dialog import-dialog" role="dialog" aria-label={t('Import from Figma')} data-testid="figma-dialog" onKeyDown={(e) => { if (e.key === 'Escape') onClose(); }}>
+    <div className="dialog-scrim" data-ui onPointerDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="dialog import-dialog" role="dialog" aria-modal="true" aria-label={t('Import from Figma')} data-testid="figma-dialog" onKeyDown={(e) => { if (e.key === 'Escape') onClose(); }}>
         <header className="dialog-head">
           <span className="import-title">{t('Import from Figma')}</span>
           <IconButton icon={<X size={14} />} title={t('Close')} onClick={onClose} />

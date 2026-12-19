@@ -707,7 +707,8 @@ export class Renderer {
       if (!ctx) return null;
       for (const tile of list) {
         const bytes = Uint8Array.from(atob(tile.data), (c) => c.charCodeAt(0));
-        ctx.drawImage(await createImageBitmap(new Blob([bytes], { type: 'image/png' })), tile.x, tile.y);
+        const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+        try { ctx.drawImage(bmp, tile.x, tile.y); } finally { bmp.close(); }
       }
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, q));
       if (!blob) return null;
@@ -767,10 +768,13 @@ export class Renderer {
         const inline = async (root: Element) => {
           for (const img of root.querySelectorAll('img')) {
             if (!img.src.startsWith(`${origin}/`)) continue;
-            const blob = await (await fetch(img.src)).blob();
-            img.src = await new Promise<string>((resolve) => {
+            const res = await fetch(img.src);
+            if (!res.ok) continue;
+            const blob = await res.blob();
+            img.src = await new Promise<string>((resolve, reject) => {
               const reader = new FileReader();
               reader.onload = () => resolve(String(reader.result));
+              reader.onerror = () => reject(reader.error ?? new Error('Could not read image blob.'));
               reader.readAsDataURL(blob);
             });
           }

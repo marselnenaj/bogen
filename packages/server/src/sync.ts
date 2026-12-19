@@ -339,7 +339,12 @@ export class Rooms {
     return [...this.rooms.values()];
   }
 
+  private unloading = new Map<string, Promise<void>>();
+  private deletedEpoch = new Map<string, number>();
+
   async get(id: string): Promise<Room> {
+    const pendingUnload = this.unloading.get(id);
+    if (pendingUnload) await pendingUnload.catch(() => {});
     const room = this.rooms.get(id);
     if (room) {
       room.lastUsed = Date.now();
@@ -354,8 +359,12 @@ export class Rooms {
   }
 
   private async load(id: string): Promise<Room> {
+    const epoch = this.deletedEpoch.get(id) ?? 0;
     if (!this.storage.get(id)) throw new Error(`No file with id ${id}. Call file_list to see what exists.`);
     const saved = await this.storage.loadDoc(id);
+    if (!this.storage.get(id) || (this.deletedEpoch.get(id) ?? 0) !== epoch) {
+      throw new Error(`No file with id ${id}. Call file_list to see what exists.`);
+    }
     const room = new Room(id, this);
     if (saved) {
       try {
@@ -416,21 +425,38 @@ export class Rooms {
   private async sweep(): Promise<void> {
     const now = Date.now();
     for (const room of this.rooms.values()) {
-      if (room.conns.size === 0 && room.agents.size === 0 && now - room.lastUsed >= this.idleMs) await this.unload(room.id);
+      if (room.conns.size === 0 && room.agents.size === 0 && now - room.lastUsed >= this.idleMs) await this.unload(room.id, { onlyIfIdle: true });
     }
   }
 
-  async unload(id: string): Promise<void> {
+  async unload(id: string, options: { onlyIfIdle?: boolean } = {}): Promise<void> {
+    const existing = this.unloading.get(id);
+    if (existing) return existing;
     const room = this.rooms.get(id);
     if (!room) return;
-    this.rooms.delete(id);
-    await this.storage.flushDoc(id, { compact: true });
-    this.storage.releaseDoc(id);
-    room.destroy();
+    const job = (async () => {
+      try {
+        await this.storage.flushDoc(id, { compact: true, throwOnError: true });
+      } catch (e) {
+        // Keep the room in memory with its live state callback so unsaved edits are not lost on transient disk error.
+        console.error(`bogen: keeping ${id} loaded after flush failure: ${errorMessage(e)}`);
+        return;
+      }
+      if (this.rooms.get(id) !== room) return;
+      if (options.onlyIfIdle && (room.conns.size > 0 || room.agents.size > 0)) return;
+      this.rooms.delete(id);
+      this.storage.releaseDoc(id);
+      room.destroy();
+    })();
+    this.unloading.set(id, job);
+    try { await job; } finally {
+      if (this.unloading.get(id) === job) this.unloading.delete(id);
+    }
   }
 
   /** For a deleted file: drops the replica and disconnects peers without saving. */
   drop(id: string): void {
+    this.deletedEpoch.set(id, (this.deletedEpoch.get(id) ?? 0) + 1);
     const room = this.rooms.get(id);
     if (!room) return;
     this.rooms.delete(id);

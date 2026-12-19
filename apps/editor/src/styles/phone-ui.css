@@ -96,7 +96,8 @@
 .phone-back { font-size: var(--text-xl); color: var(--p-dim); text-decoration: none; min-height: 44px; display: flex; align-items: center; }
 .phone-bar-meta { font-size: var(--text-lg); color: var(--p-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .phone-bar-title { font-size: var(--text-xl); font-weight: 800; }
-.phone-live { font-size: var(--text-lg); font-weight: 700; color: var(--p-tomato); }
+.phone-live { font-size: var(--text-lg); font-weight: 700; color: #b82311; }
+.is-dark .phone-live { color: #ff8a7a; }
 
 /* Review */
 .phone-review-head { flex: none; display: flex; flex-direction: column; gap: var(--space-xs); padding: var(--space-sm) var(--space-lg) var(--space-md); min-width: 0; }
@@ -116,6 +117,7 @@
 .phone-review-foot { flex: none; display: flex; flex-direction: column; gap: var(--space-md); padding: var(--space-lg) var(--space-lg) calc(var(--space-md) + env(safe-area-inset-bottom)); border-top: 2px solid var(--p-ink); }
 .phone-note { font-size: var(--text-xl); line-height: 1.4; }
 .phone-error { color: #b3261e; font-size: var(--text-lg); }
+.is-dark .phone-error { color: #ff8a7a; }
 .phone-actions { display: flex; gap: var(--space-sm); }
 .phone-actions > * { flex: 1; }
 .phone-actions.is-inline > * { flex: none; }

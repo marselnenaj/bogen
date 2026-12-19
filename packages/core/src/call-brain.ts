@@ -926,6 +926,7 @@ export class CallBrain {
   private voicePlaying = false;
   private overlap = false;
   private running = false;
+  private disposed = false;
   private runStartedAt = 0;
   private nudged = false;
   private spokeThisRun = false;
@@ -1430,7 +1431,9 @@ export class CallBrain {
 
   /** Ends whatever is waiting, for hang-up. */
   dispose(): void {
+    this.disposed = true;
     this.pending?.abort();
+    this.pending = null;
     this.parts = [];
     this.deadline = null;
     this.queue = [];
@@ -1824,30 +1827,37 @@ export class CallBrain {
       this.say(line, kindOf(d.action), language, { route: routeOf(d.action), source: 'persona', ms: ms(), answers: question });
     };
     const act = (d: TurnDecision) => {
+      if (this.disposed) return;
       head = d;
       acted = this.actOnTurn(d, text, language, words).then((said) => { if (said) overruled = true; });
     };
     const onText = (soFar: string) => {
-      if (abort.signal.aborted) return;
+      if (this.disposed || abort.signal.aborted) return;
       const d = parseTurn(soFar, true);
       if (!d) return;
       if (!head) act(d);
       // Acting on the line may have said the call's own words; they go first.
-      void acted.then(() => speakFirst(d, false));
+      void acted.then(() => { if (!this.disposed) speakFirst(d, false); });
     };
     let raw: string | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let hardTimer: ReturnType<typeof setTimeout> | undefined;
     try {
       raw = await Promise.race([
         this.opts.persona!({ kind: 'turn', language, said: text, context }, abort.signal, undefined, onText),
-        new Promise<null>((resolve) => { timer = setTimeout(() => { if (!head) { abort.abort(); resolve(null); } }, this.timing.turnTimeoutMs); }),
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => { if (!head) { abort.abort(); resolve(null); } }, this.timing.turnTimeoutMs);
+          hardTimer = setTimeout(() => { abort.abort(); resolve(null); }, this.timing.turnTimeoutMs * 3);
+        }),
       ]);
     } catch {
       raw = null;
     } finally {
       if (timer) clearTimeout(timer);
+      if (hardTimer) clearTimeout(hardTimer);
       if (this.pending === abort) this.pending = null;
     }
+    if (this.disposed) return;
     const decided = (raw ? parseTurn(raw) : null) ?? head;
     if (!decided) {
       doneWords('');
@@ -2126,7 +2136,7 @@ export class CallBrain {
    * `answers`: the line answers the person's question, so it is said even when it repeats (shorter if it can be).
    */
   private say(text: string, kind: SpokenKind, language = this.language, meta: { route?: RouteAction; source?: LineSource; ms?: number; answers?: boolean } = {}): void {
-    if (!text) return;
+    if (this.disposed || !text) return;
     if (kind !== 'result' && kind !== 'confirm') {
       const answers = meta.answers ?? (meta.route === 'answer' && this.lastTurnQuestion);
       const same = (line: string) => this.recentLines.some((l) => similarity(line, l) >= SAME_NEWS);
@@ -2245,7 +2255,7 @@ export class CallBrain {
       if (req.agent && verbatimRun(line, req.agent) >= VERBATIM_WORDS) return fallback;
       return { line, source: 'persona' };
     } catch {
-      return fallback;
+      return this.disposed ? { line: '', source: 'rules' } : fallback;
     } finally {
       if (timer) clearTimeout(timer);
       if (this.pending === abort) this.pending = null;

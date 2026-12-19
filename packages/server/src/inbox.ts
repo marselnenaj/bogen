@@ -21,12 +21,13 @@ const clip = (text: string, n: number) => (text.length > n ? `${text.slice(0, n 
 
 export async function inbox(app: BogenServer, now = Date.now()): Promise<{ items: InboxItem[] }> {
   const files = app.storage.list()
-    .filter((f) => !f.brandId && now - Number(new Date(f.updatedAt)) < FILE_DAYS * 86_400_000)
+    .filter((f) => now - Number(new Date(f.updatedAt)) < FILE_DAYS * 86_400_000)
     .sort((a, b) => Number(new Date(b.updatedAt)) - Number(new Date(a.updatedAt)))
     .slice(0, RECENT_FILES);
   const items: InboxItem[] = [];
   for (const file of files) {
-    const room = await app.rooms.get(file.id);
+    let room;
+    try { room = await app.rooms.get(file.id); } catch { continue; }
     const { doc } = room;
     const pages = new Map(doc.getPages().map((p) => [p.id, p.name]));
     const groups = new Set<string>();

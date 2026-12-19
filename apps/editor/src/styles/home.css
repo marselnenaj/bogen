@@ -27,6 +27,7 @@
 
 /* Recent: one row of the files edited last. */
 .home-recent-row { display: grid; gap: var(--space-md); }
+.home-recent-item { min-width: 0; }
 .home-recent-file { display: flex; flex-direction: column; gap: var(--space-xs); min-width: 0; color: var(--ui-fg); text-decoration: none; border-radius: var(--radius); }
 .home-recent-file .file-thumb { pointer-events: none; }
 .home-recent-file:hover .file-thumb { box-shadow: 0 0 0 1.5px var(--ui-accent); }
@@ -132,7 +133,7 @@
 .from-website-card { display: flex; flex-direction: column; gap: var(--space-xs); margin: var(--space-sm) var(--space-md) var(--space-md); padding: var(--space-md); border: 1px solid var(--ui-border); border-radius: var(--radius); font-size: var(--text-sm); }
 .from-website-card p { margin: 0; }
 .from-website-card.is-partial { border-color: color-mix(in oklab, #c08a1e 60%, var(--ui-border)); background: color-mix(in oklab, #c08a1e 8%, var(--ui-bg)); }
-.from-website-card.is-failed { border-color: color-mix(in oklab, var(--danger, #c8321e) 60%, var(--ui-border)); background: color-mix(in oklab, var(--danger, #c8321e) 8%, var(--ui-bg)); }
+.from-website-card.is-failed { border-color: color-mix(in oklab, var(--ui-danger) 60%, var(--ui-border)); background: color-mix(in oklab, var(--ui-danger) 8%, var(--ui-bg)); }
 .from-website-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); }
 .from-website-steps { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--space-2xs); }
 .from-website-steps li { display: flex; align-items: center; gap: var(--space-xs); color: var(--ui-fg-2); }

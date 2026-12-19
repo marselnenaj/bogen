@@ -389,5 +389,7 @@ export function startTabs(): () => void {
     offReconnect();
     offSessions();
     clearInterval(tick);
+    for (const off of watched.values()) off();
+    watched.clear();
   };
 }

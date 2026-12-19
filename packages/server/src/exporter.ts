@@ -57,6 +57,8 @@ async function inlineAssets(doc: BogenDoc, storage: Storage, rootIds: string[], 
     scan(n.src);
     scan(n.attrs?.image);
     Object.values(n.style).forEach(scan);
+    if (n.rules) for (const props of Object.values(n.rules)) Object.values(props).forEach(scan);
+    if (n.overrides) for (const v of Object.values(n.overrides)) if (typeof v === 'string') scan(v);
     doc.getChildren(id).forEach((c) => visit(c.id));
   };
   rootIds.forEach(visit);
@@ -157,14 +159,12 @@ export async function exportPresets(doc: BogenDoc, renderer: Renderer, storage: 
     return name;
   };
   for (const { target, name } of targets) {
+    const needsWidth = presets.some((p) => Boolean(p.width));
+    const id = target.nodeIds?.[0];
+    const measuredWidth = needsWidth && id ? (await renderer.layout(doc, target, [id]))[0]?.width : undefined;
     for (const preset of presets) {
       let scale = preset.scale;
-      if (preset.width) {
-        const id = target.nodeIds?.[0];
-        const boxes = id ? await renderer.layout(doc, target, [id]) : [];
-        const current = boxes[0]?.width;
-        if (current) scale = preset.width / current;
-      }
+      if (preset.width && measuredWidth) scale = preset.width / measuredWidth;
       const out = await exportTarget(doc, renderer, storage, target, preset.format, scale);
       const suffix = preset.suffix ?? (preset.width ? `-${preset.width}w` : scale && scale !== 1 ? `@${scale}x` : '');
       const file = unique(safeFileName(`${name}${suffix}`), out.ext);
