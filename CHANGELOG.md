@@ -5,6 +5,10 @@ and the website builds its "What's new" page from it, so this file only points t
 
 Add a line there for anything a user or an agent notices.
 
+## 0.5.1
+
+German voice calls with tiny-voca-de v0.2.0, broad security hardening across peers, MCP tools, sanitizers and the installer, plus reliability, accessibility and call UI improvements. [What is in it](docs/guide/changelog.md#051).
+
 ## 0.5.0
 
 Bogen for Windows, one engine for the Omarchy, Mac and Windows apps, quieter device sync, and dependency and security updates. [What is in it](docs/guide/changelog.md#050).
